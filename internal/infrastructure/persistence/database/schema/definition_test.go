@@ -27,6 +27,7 @@ func TestMySQLCompositeIndexesUseBoundedColumns(t *testing.T) {
 		"`route_hash` VARCHAR(64) NOT NULL",
 		"idx_integration_provider_run_due",
 		"idx_integration_provider_run_workspace_due",
+		"idx_integration_provider_run_trace",
 		"`published_at` BIGINT NOT NULL DEFAULT 0",
 		"idx_integration_provider_inbox_status",
 		"idx_integration_provider_wake_completion",

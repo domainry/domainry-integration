@@ -2,6 +2,9 @@ package monitoring
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -16,6 +19,27 @@ type persistenceStub struct {
 
 func (stub persistenceStub) IntegrationMonitoringSnapshot(context.Context, time.Time) (monitoringmodel.PersistenceSnapshot, error) {
 	return stub.snapshot, nil
+}
+
+type traceDetailPersistenceStub struct {
+	persistenceStub
+	request   monitoringcontract.TraceDetailRequest
+	principal monitoringcontract.TraceDetailPrincipal
+}
+
+func (stub *traceDetailPersistenceStub) IntegrationTraceDetail(_ context.Context, request monitoringcontract.TraceDetailRequest, principal monitoringcontract.TraceDetailPrincipal) (monitoringcontract.TraceDetail, error) {
+	stub.request, stub.principal = request, principal
+	content := json.RawMessage(`{"status":"ready"}`)
+	digest := sha256.Sum256(content)
+	return monitoringcontract.TraceDetail{
+		ContractVersion: monitoringcontract.TraceDetailContractVersion,
+		Owner:           request.Owner, OwnerExecutionID: request.OwnerExecutionID, ContentReference: request.ContentReference,
+		SpanKind: request.SpanKind, Title: "Integration provider task", Redacted: true, RetrievedAt: time.Now().UTC(),
+		Sections: []monitoringcontract.TraceDetailSection{{
+			Key: "state", Label: "State", MediaType: monitoringcontract.TraceDetailMediaTypeJSON, Content: content,
+			PayloadSHA256: hex.EncodeToString(digest[:]), OriginalBytes: int64(len(content)),
+		}},
+	}, nil
 }
 
 func TestIntegrationProviderPublishesRateQuotaRunWorkerAndDeliveryFacts(t *testing.T) {
@@ -92,5 +116,31 @@ func TestIntegrationProviderKeepsUnmatchedQuotaAndStoppedWorkerUnknown(t *testin
 				t.Fatalf("unknown capacity masqueraded as zero: %+v", capacity)
 			}
 		}
+	}
+}
+
+func TestProviderRoutesTraceDetailOnlyToIntegrationSource(t *testing.T) {
+	source := &traceDetailPersistenceStub{}
+	provider, err := NewProvider(Sources{Persistence: source}, "module")
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt := 1
+	request := monitoringcontract.TraceDetailRequest{
+		ContractVersion: monitoringcontract.TraceDetailContractVersion, Owner: ownerIntegration, OwnerExecutionID: "run-1",
+		ContentReference: "run:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		SpanKind:         "integration", OperationKey: "integration.provider.task", Attempt: &attempt,
+	}
+	principal := monitoringcontract.TraceDetailPrincipal{WorkspaceID: "workspace-a", SubjectID: "operator", RequestID: "0123456789abcdef0123456789abcdef"}
+	detail, err := provider.ResolveTraceDetail(t.Context(), request, principal)
+	if err != nil || detail.OwnerExecutionID != request.OwnerExecutionID {
+		t.Fatalf("detail=%+v err=%v", detail, err)
+	}
+	if source.request != request || source.principal != principal {
+		t.Fatalf("source request=%+v principal=%+v", source.request, source.principal)
+	}
+	request.Owner = "scheduler"
+	if _, err = provider.ResolveTraceDetail(t.Context(), request, principal); monitoringcontract.TraceDetailErrorCodeOf(err) != monitoringcontract.TraceDetailErrorInvalid {
+		t.Fatalf("foreign owner err=%v", err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,7 +32,8 @@ type providerStreamSession struct {
 type providerStreamCandidate struct {
 	id                                                               int64
 	workspaceID, connectorKey, providerKey, connectionKey, streamKey string
-	stateVersion, attemptCount                                       int
+	traceExecutionID, traceContext                                   string
+	stateVersion, attemptCount, traceAttempt                         int
 	payload, progress, status                                        string
 	dueAt, leaseExpiresAt, fencingToken                              int64
 }
@@ -134,7 +136,7 @@ func (s *WorkerStore) listProviderStreamCandidates(ctx context.Context, now time
 		query.And(query.Equal("status", "running"), query.LessThanOrEqual("lease_expires_at", nowMillis)),
 	))
 	statement, args, err := query.NewSelectBuilder(s.dialect, providerRunTable).
-		Columns("id", "workspace_id", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "payload_json", "progress_json", "status", "attempt_count", "fencing_token", "due_at", "lease_expires_at").
+		Columns("id", "workspace_id", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "payload_json", "progress_json", "status", "attempt_count", "trace_execution_id", "trace_context", "trace_attempt", "fencing_token", "due_at", "lease_expires_at").
 		Where(predicate).OrderBy(query.Ascending("due_at"), query.Ascending("workspace_id"), query.Ascending("connection_key"), query.Ascending("task_key")).Limit(limit).Build()
 	if err != nil {
 		return nil, err
@@ -148,8 +150,11 @@ func (s *WorkerStore) listProviderStreamCandidates(ctx context.Context, now time
 	for rows.Next() {
 		var value providerStreamCandidate
 		var progress sql.NullString
-		if err := rows.Scan(&value.id, &value.workspaceID, &value.connectorKey, &value.providerKey, &value.connectionKey, &value.streamKey, &value.stateVersion, &value.payload, &progress, &value.status, &value.attemptCount, &value.fencingToken, &value.dueAt, &value.leaseExpiresAt); err != nil {
+		if err := rows.Scan(&value.id, &value.workspaceID, &value.connectorKey, &value.providerKey, &value.connectionKey, &value.streamKey, &value.stateVersion, &value.payload, &progress, &value.status, &value.attemptCount, &value.traceExecutionID, &value.traceContext, &value.traceAttempt, &value.fencingToken, &value.dueAt, &value.leaseExpiresAt); err != nil {
 			return nil, err
+		}
+		if strings.TrimSpace(value.traceExecutionID) == "" {
+			value.traceExecutionID = providerRunExecutionID(value.workspaceID, providerRunKindStream, value.connectionKey, value.streamKey)
 		}
 		if progress.Valid {
 			value.progress = progress.String
@@ -162,8 +167,8 @@ func (s *WorkerStore) listProviderStreamCandidates(ctx context.Context, now time
 func (s *WorkerStore) claimProviderStream(ctx context.Context, candidate *providerStreamCandidate, now time.Time) (bool, error) {
 	owner := s.workerID + ":stream"
 	statement, args, err := query.NewUpdateBuilder(s.dialect, providerRunTable).
-		Set("status", "running").Set("lease_owner", owner).Set("lease_expires_at", now.Add(providerStreamLeaseDuration).UnixMilli()).Set("fencing_token", candidate.fencingToken+1).Set("updated_at", now.UnixMilli()).
-		Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, candidate.workspaceID, providerRunTable, strconv.FormatInt(candidate.id, 10)), query.Equal("run_kind", providerRunKindStream), query.Equal("id", candidate.id), query.Equal("status", candidate.status), query.Equal("fencing_token", candidate.fencingToken), query.Equal("due_at", candidate.dueAt), query.Equal("lease_expires_at", candidate.leaseExpiresAt))).Build()
+		Set("status", "running").Set("lease_owner", owner).Set("lease_expires_at", now.Add(providerStreamLeaseDuration).UnixMilli()).Set("fencing_token", candidate.fencingToken+1).SetExpression("trace_attempt", query.Add(query.Column("trace_attempt"), query.Value(1))).Set("updated_at", now.UnixMilli()).
+		Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, candidate.workspaceID, providerRunTable, strconv.FormatInt(candidate.id, 10)), query.Equal("run_kind", providerRunKindStream), query.Equal("id", candidate.id), query.Equal("status", candidate.status), query.Equal("trace_attempt", candidate.traceAttempt), query.Equal("fencing_token", candidate.fencingToken), query.Equal("due_at", candidate.dueAt), query.Equal("lease_expires_at", candidate.leaseExpiresAt))).Build()
 	if err != nil {
 		return false, err
 	}
@@ -176,6 +181,7 @@ func (s *WorkerStore) claimProviderStream(ctx context.Context, candidate *provid
 		return false, nil
 	}
 	candidate.fencingToken++
+	candidate.traceAttempt++
 	candidate.status = "running"
 	candidate.leaseExpiresAt = now.Add(providerStreamLeaseDuration).UnixMilli()
 	return true, nil
@@ -206,26 +212,39 @@ func (s *WorkerStore) startProviderStream(parent context.Context, candidate prov
 }
 
 func (s *WorkerStore) executeProviderStream(ctx context.Context, candidate providerStreamCandidate) {
+	startedAt := s.now()
+	ctx, span := startProviderRunTrace(ctx, providerTraceWork{executionID: candidate.traceExecutionID, traceContext: candidate.traceContext, runKind: providerRunKindStream, traceAttempt: candidate.traceAttempt, dueAt: candidate.dueAt}, startedAt)
+	outcome := "stopped"
+	var traceErr error
+	defer func() { finishProviderRunTrace(span, outcome, traceErr) }()
 	connection, err := s.delivery.connection(ctx, deliveryRequest(candidate.workspaceID, candidate.connectorKey, candidate.connectionKey))
 	if err != nil || connection.Status != "active" {
 		if err == nil {
 			err = fmt.Errorf("Integration Provider stream connection is inactive")
+		}
+		if ctx.Err() == nil {
+			traceErr = err
+		} else {
+			outcome = "cancelled"
 		}
 		s.finishProviderStream(candidate, err, ctx.Err() != nil)
 		return
 	}
 	provider, ok := s.delivery.providers.Provider(connection.ConnectorKey, connection.ProviderKey)
 	if !ok {
-		s.finishProviderStream(candidate, connector.PermanentError("integration.provider_unavailable", fmt.Errorf("provider %s/%s is unavailable", connection.ConnectorKey, connection.ProviderKey)), false)
+		traceErr = connector.PermanentError("integration.provider_unavailable", fmt.Errorf("provider %s/%s is unavailable", connection.ConnectorKey, connection.ProviderKey))
+		s.finishProviderStream(candidate, traceErr, false)
 		return
 	}
 	processor, ok := providerStreamProcessor(provider)
 	if !ok {
-		s.finishProviderStream(candidate, connector.PermanentError("integration.provider_stream_unavailable", fmt.Errorf("provider %s/%s has no stream processor", connection.ConnectorKey, connection.ProviderKey)), false)
+		traceErr = connector.PermanentError("integration.provider_stream_unavailable", fmt.Errorf("provider %s/%s has no stream processor", connection.ConnectorKey, connection.ProviderKey))
+		s.finishProviderStream(candidate, traceErr, false)
 		return
 	}
 	resolvedSecrets, err := s.delivery.resolveProviderSecrets(ctx, candidate.workspaceID, connection.SecretRefs)
 	if err != nil {
+		traceErr = err
 		s.finishProviderStream(candidate, err, ctx.Err() != nil)
 		return
 	}
@@ -249,6 +268,7 @@ func (s *WorkerStore) executeProviderStream(ctx context.Context, candidate provi
 			if runErr == nil {
 				runErr = connector.RetryableError("integration.provider_stream_ended", fmt.Errorf("provider stream returned without cancellation"))
 			}
+			traceErr = runErr
 			s.finishProviderStream(candidate, runErr, ctx.Err() != nil)
 			return
 		case <-renew.C:
@@ -257,6 +277,7 @@ func (s *WorkerStore) executeProviderStream(ctx context.Context, candidate provi
 				if renewErr == nil {
 					renewErr = errProviderStreamLeaseLost
 				}
+				traceErr = renewErr
 				// Cancellation interrupts a blocking WebSocket receive. Wait for
 				// the provider to close its session before this owner exits.
 				cancelRun()
@@ -266,6 +287,7 @@ func (s *WorkerStore) executeProviderStream(ctx context.Context, candidate provi
 			}
 		case <-ctx.Done():
 			runErr := <-runDone
+			outcome = "cancelled"
 			s.finishProviderStream(candidate, runErr, true)
 			return
 		}

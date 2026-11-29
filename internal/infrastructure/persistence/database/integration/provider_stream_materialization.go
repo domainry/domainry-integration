@@ -98,10 +98,15 @@ func listMaterializedProviderStreams(ctx context.Context, database sqlhost.DBTX,
 
 func upsertMaterializedProviderStream(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, connection connector.Connection, stream connector.StreamDescriptor, current materializedProviderStream, now time.Time) error {
 	nowMillis := now.UTC().UnixMilli()
+	executionID := providerRunExecutionID(connection.WorkspaceID, providerRunKindStream, connection.Key, stream.Key)
+	traceContext, err := durableProviderTraceContext(ctx, executionID)
+	if err != nil {
+		return err
+	}
 	if current.id == 0 {
 		statement, args, err := query.NewInsertBuilder(dialect, providerRunTable).
-			Columns("workspace_id", "run_kind", "run_key", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "operation_key", "contract_sha256", "payload_json", "progress_json", "status", "last_error_code", "attempt_count", "due_at", "lease_owner", "lease_expires_at", "fencing_token", "created_at", "updated_at").
-			Values(connection.WorkspaceID, providerRunKindStream, stream.Key, connection.ConnectorKey, connection.ProviderKey, connection.Key, stream.Key, stream.StateVersion, "", "", `{}`, `{}`, "ready", "", 0, nowMillis, "", int64(0), 0, nowMillis, nowMillis).Build()
+			Columns("workspace_id", "run_kind", "run_key", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "operation_key", "contract_sha256", "payload_json", "trace_execution_id", "trace_context", "trace_attempt", "progress_json", "status", "last_error_code", "attempt_count", "due_at", "lease_owner", "lease_expires_at", "fencing_token", "created_at", "updated_at").
+			Values(connection.WorkspaceID, providerRunKindStream, stream.Key, connection.ConnectorKey, connection.ProviderKey, connection.Key, stream.Key, stream.StateVersion, "", "", `{}`, executionID, traceContext, 0, `{}`, "ready", "", 0, nowMillis, "", int64(0), 0, nowMillis, nowMillis).Build()
 		if err != nil {
 			return err
 		}
@@ -111,7 +116,7 @@ func upsertMaterializedProviderStream(ctx context.Context, database sqlhost.DBTX
 	changedContract := current.stateVersion != stream.StateVersion || current.connectorKey != connection.ConnectorKey || current.providerKey != connection.ProviderKey
 	builder := query.NewUpdateBuilder(dialect, providerRunTable).
 		Set("connector_key", connection.ConnectorKey).Set("provider_key", connection.ProviderKey).Set("state_version", stream.StateVersion).
-		Set("status", "ready").Set("due_at", nowMillis).Set("last_error_code", "").Set("attempt_count", 0).
+		Set("trace_execution_id", executionID).Set("trace_context", traceContext).Set("status", "ready").Set("due_at", nowMillis).Set("last_error_code", "").Set("attempt_count", 0).
 		Set("lease_owner", "").Set("lease_expires_at", int64(0)).SetExpression("fencing_token", query.Add(query.Column("fencing_token"), query.Value(1))).Set("updated_at", nowMillis)
 	if changedContract {
 		builder.Set("payload_json", `{}`).Set("progress_json", `{}`).Set("last_success_at", int64(0))

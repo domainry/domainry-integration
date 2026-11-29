@@ -18,8 +18,8 @@ github.com/domainry/domainry-integration-sdk v0.1.31 h1:Fk7xq/qbC4vzvkhOo91BoA6o
 github.com/domainry/domainry-integration-sdk v0.1.31/go.mod h1:X5ysH0Txxn1J2GjGJ1NpZwH/hMSzpJ/edsB/mgWT7QE=
 github.com/domainry/domainry-metadata-sdk v0.1.21 h1:vFbN7rNVpcMYA15+Tm1G3pe2Z7t2ig1wHzH1x6kK0+8=
 github.com/domainry/domainry-metadata-sdk v0.1.21/go.mod h1:d73ZXfd5lA3lOPM/wtsbsb9d/msvDSYbBGE0Pb4PRcw=
-github.com/domainry/domainry-monitoring-sdk v0.2.2 h1:sR9pxCPzxvg5LF1uahOqJ9L7AvUqBvgIcvYBndpnqZE=
-github.com/domainry/domainry-monitoring-sdk v0.2.2/go.mod h1:3QUGVvzySu2DJ5Gs0/l5WvBCx6wZ9dBcEOJu1OeP0jk=
+github.com/domainry/domainry-monitoring-sdk v0.2.3 h1:aco6XGQm4K7LLCDBcL8IcTp+7k6KPkwotEtkRNgcR1U=
+github.com/domainry/domainry-monitoring-sdk v0.2.3/go.mod h1:3QUGVvzySu2DJ5Gs0/l5WvBCx6wZ9dBcEOJu1OeP0jk=
 github.com/domainry/domainry-orm v0.1.34 h1:uCF3QlJBJgG7n6J1Q2xS8XD9+645rW88iv9a0WlQXsI=
 github.com/domainry/domainry-orm v0.1.34/go.mod h1:gB/ooN737tsBYHbeHqCpngEprvdvZKp0Zygtzv+IPJY=
 github.com/dustin/go-humanize v1.0.1 h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkpeCY=

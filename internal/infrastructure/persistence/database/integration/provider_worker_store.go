@@ -104,8 +104,9 @@ func (s *WorkerStore) cleanupExpiredProviderMetricWindows(ctx context.Context, n
 type providerTaskCandidate struct {
 	id                                                             int64
 	workspaceID, connectorKey, providerKey, connectionKey, taskKey string
+	traceExecutionID, traceContext                                 string
 	dueAt, leaseExpiresAt                                          int64
-	stateVersion, attemptCount                                     int
+	stateVersion, attemptCount, traceAttempt                       int
 	payload, progress, status                                      string
 	fencingToken, wakeSequence                                     int64
 }
@@ -154,6 +155,7 @@ func (s *WorkerStore) processProviderTasks(ctx context.Context, limit int) (int,
 			if !claimed {
 				continue
 			}
+			candidate.traceAttempt++
 			claimedTasks = append(claimedTasks, claimedProviderTask{candidate: candidate, leaseOwner: leaseOwner})
 		}
 		if len(claimedTasks) > 0 {
@@ -241,7 +243,7 @@ func (s *WorkerStore) listFairProviderTaskCandidates(ctx context.Context, now ti
 	groups := make([][]providerTaskCandidate, len(workspaces))
 	for index, workspaceID := range workspaces {
 		statement, values, buildErr := query.NewSelectBuilder(s.dialect, providerRunTable).
-			Columns("id", "workspace_id", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "payload_json", "progress_json", "status", "attempt_count", "fencing_token", "wake_sequence", "due_at", "lease_expires_at").
+			Columns("id", "workspace_id", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "payload_json", "progress_json", "status", "attempt_count", "trace_execution_id", "trace_context", "trace_attempt", "fencing_token", "wake_sequence", "due_at", "lease_expires_at").
 			Where(query.And(dueProviderTaskPredicate(now), query.Equal("workspace_id", workspaceID))).
 			OrderBy(query.Ascending("due_at"), query.Ascending("connection_key"), query.Ascending("task_key")).Limit(perWorkspace).Build()
 		if buildErr != nil {
@@ -254,9 +256,12 @@ func (s *WorkerStore) listFairProviderTaskCandidates(ctx context.Context, now ti
 		for workspaceRows.Next() {
 			var value providerTaskCandidate
 			var progress sql.NullString
-			if scanErr := workspaceRows.Scan(&value.id, &value.workspaceID, &value.connectorKey, &value.providerKey, &value.connectionKey, &value.taskKey, &value.stateVersion, &value.payload, &progress, &value.status, &value.attemptCount, &value.fencingToken, &value.wakeSequence, &value.dueAt, &value.leaseExpiresAt); scanErr != nil {
+			if scanErr := workspaceRows.Scan(&value.id, &value.workspaceID, &value.connectorKey, &value.providerKey, &value.connectionKey, &value.taskKey, &value.stateVersion, &value.payload, &progress, &value.status, &value.attemptCount, &value.traceExecutionID, &value.traceContext, &value.traceAttempt, &value.fencingToken, &value.wakeSequence, &value.dueAt, &value.leaseExpiresAt); scanErr != nil {
 				_ = workspaceRows.Close()
 				return nil, scanErr
+			}
+			if strings.TrimSpace(value.traceExecutionID) == "" {
+				value.traceExecutionID = providerRunExecutionID(value.workspaceID, providerRunKindState, value.connectionKey, value.taskKey)
 			}
 			if progress.Valid {
 				value.progress = progress.String
@@ -326,7 +331,7 @@ func (s *WorkerStore) nextDueProviderWorkspace(ctx context.Context, now time.Tim
 }
 
 func (s *WorkerStore) claimProviderTaskWith(ctx context.Context, database sqlhost.DBTX, candidate providerTaskCandidate, now time.Time) (bool, error) {
-	statement, args, err := query.NewUpdateBuilder(s.dialect, providerRunTable).Set("status", "processing").Set("lease_owner", s.workerID).Set("lease_expires_at", now.Add(providerTaskLeaseDuration).UnixMilli()).Set("fencing_token", candidate.fencingToken+1).Set("updated_at", now.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, candidate.workspaceID, providerRunTable, strconv.FormatInt(candidate.id, 10)), query.And(query.Equal("run_kind", providerRunKindState), query.Equal("id", candidate.id), query.Equal("status", candidate.status), query.Equal("fencing_token", candidate.fencingToken), query.Equal("due_at", candidate.dueAt), query.Equal("lease_expires_at", candidate.leaseExpiresAt)))).Build()
+	statement, args, err := query.NewUpdateBuilder(s.dialect, providerRunTable).Set("status", "processing").Set("lease_owner", s.workerID).Set("lease_expires_at", now.Add(providerTaskLeaseDuration).UnixMilli()).Set("fencing_token", candidate.fencingToken+1).SetExpression("trace_attempt", query.Add(query.Column("trace_attempt"), query.Value(1))).Set("updated_at", now.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, candidate.workspaceID, providerRunTable, strconv.FormatInt(candidate.id, 10)), query.And(query.Equal("run_kind", providerRunKindState), query.Equal("id", candidate.id), query.Equal("status", candidate.status), query.Equal("fencing_token", candidate.fencingToken), query.Equal("trace_attempt", candidate.traceAttempt), query.Equal("due_at", candidate.dueAt), query.Equal("lease_expires_at", candidate.leaseExpiresAt)))).Build()
 	if err != nil {
 		return false, err
 	}
@@ -338,7 +343,9 @@ func (s *WorkerStore) claimProviderTaskWith(ctx context.Context, database sqlhos
 	return affected == 1, nil
 }
 
-func (s *WorkerStore) executeProviderTask(ctx context.Context, candidate providerTaskCandidate, now time.Time) error {
+func (s *WorkerStore) executeProviderTask(ctx context.Context, candidate providerTaskCandidate, now time.Time) (returnErr error) {
+	ctx, span := startProviderRunTrace(ctx, providerTraceWork{executionID: candidate.traceExecutionID, traceContext: candidate.traceContext, runKind: providerRunKindState, traceAttempt: candidate.traceAttempt, dueAt: candidate.dueAt}, now)
+	defer func() { finishProviderRunTrace(span, "completed", returnErr) }()
 	connection, err := s.delivery.connection(ctx, deliveryRequest(candidate.workspaceID, candidate.connectorKey, candidate.connectionKey))
 	if err != nil {
 		return s.failProviderTask(ctx, candidate, err, now)
@@ -395,6 +402,7 @@ func (s *WorkerStore) commitProviderTaskResult(ctx context.Context, candidate pr
 	}
 	update, args, err := query.NewUpdateBuilder(s.dialect, providerRunTable).Set("payload_json", string(result.State)).Set("progress_json", progressJSON).Set("status", "ready").
 		SetExpression("due_at", query.CaseWhen(newWake, sqlIntegerValue(s.dialect, now.UnixMilli())).Else(sqlIntegerValue(s.dialect, dueAt.UTC().UnixMilli()))).
+		SetExpression("trace_context", query.CaseWhen(newWake, query.Column("trace_context")).Else(query.Value(`{}`))).
 		Set("last_error_code", "").Set("attempt_count", 0).Set("last_success_at", now.UnixMilli()).Set("lease_owner", "").Set("lease_expires_at", int64(0)).Set("updated_at", now.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, candidate.workspaceID, providerRunTable, strconv.FormatInt(candidate.id, 10)), query.And(query.Equal("run_kind", providerRunKindState), query.Equal("id", candidate.id), query.Equal("lease_owner", s.workerID), query.Equal("fencing_token", candidate.fencingToken+1)))).Build()
 	if err != nil {
 		return err
@@ -428,9 +436,14 @@ func (s *WorkerStore) commitProviderTaskResult(ctx context.Context, candidate pr
 		}
 		digest := sha256.Sum256([]byte(strconv.FormatInt(candidate.id, 10) + "\x00" + fmt.Sprint(candidate.fencingToken+1) + "\x00" + fmt.Sprint(index)))
 		commitID := "provider_commit:" + hex.EncodeToString(digest[:])
+		executionID := providerRunExecutionID(candidate.workspaceID, providerRunKindCommit, candidate.connectionKey, commitID)
+		traceContext, err := durableProviderTraceContext(ctx, executionID)
+		if err != nil {
+			return err
+		}
 		insert, values, err := query.NewInsertBuilder(s.dialect, providerRunTable).
-			Columns("workspace_id", "run_kind", "run_key", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "operation_key", "contract_sha256", "payload_json", "status", "last_error_code", "attempt_count", "due_at", "lease_owner", "lease_expires_at", "fencing_token", "created_at", "updated_at").
-			Values(candidate.workspaceID, providerRunKindCommit, commitID, candidate.connectorKey, candidate.providerKey, candidate.connectionKey, candidate.taskKey, 0, commit.OperationKey, commit.ContractSHA256, string(commit.Payload), "pending", "", 0, now.UnixMilli(), "", int64(0), 0, now.UnixMilli(), now.UnixMilli()).Build()
+			Columns("workspace_id", "run_kind", "run_key", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "operation_key", "contract_sha256", "payload_json", "trace_execution_id", "trace_context", "trace_attempt", "status", "last_error_code", "attempt_count", "due_at", "lease_owner", "lease_expires_at", "fencing_token", "created_at", "updated_at").
+			Values(candidate.workspaceID, providerRunKindCommit, commitID, candidate.connectorKey, candidate.providerKey, candidate.connectionKey, candidate.taskKey, 0, commit.OperationKey, commit.ContractSHA256, string(commit.Payload), executionID, traceContext, 0, "pending", "", 0, now.UnixMilli(), "", int64(0), 0, now.UnixMilli(), now.UnixMilli()).Build()
 		if err != nil {
 			return err
 		}
@@ -552,8 +565,9 @@ func (s *WorkerStore) failProviderTask(ctx context.Context, candidate providerTa
 type providerCommitCandidate struct {
 	id                                                                                           int64
 	runKey, workspaceID, connectorKey, providerKey, connectionKey, operationKey, payload, status string
+	traceExecutionID, traceContext                                                               string
 	dueAt, leaseExpiresAt                                                                        int64
-	attemptCount                                                                                 int
+	attemptCount, traceAttempt                                                                   int
 	fencingToken                                                                                 int64
 }
 
@@ -562,7 +576,7 @@ func (s *WorkerStore) processProviderCommits(ctx context.Context, limit int) (in
 		limit = 25
 	}
 	now := s.now()
-	statement, args, err := query.NewSelectBuilder(s.dialect, providerRunTable).Columns("id", "run_key", "workspace_id", "connector_key", "provider_key", "connection_key", "operation_key", "payload_json", "status", "attempt_count", "fencing_token", "due_at", "lease_expires_at").Where(query.And(query.Equal("run_kind", providerRunKindCommit), query.In("status", "pending", "failed"), query.LessThanOrEqual("due_at", providerDeadlineScanEnd(now)), query.Or(query.Equal("lease_expires_at", int64(0)), query.LessThanOrEqual("lease_expires_at", providerDeadlineScanEnd(now))))).OrderBy(query.Ascending("due_at")).Limit(limit).Build()
+	statement, args, err := query.NewSelectBuilder(s.dialect, providerRunTable).Columns("id", "run_key", "workspace_id", "connector_key", "provider_key", "connection_key", "operation_key", "payload_json", "status", "attempt_count", "trace_execution_id", "trace_context", "trace_attempt", "fencing_token", "due_at", "lease_expires_at").Where(query.And(query.Equal("run_kind", providerRunKindCommit), query.In("status", "pending", "failed"), query.LessThanOrEqual("due_at", providerDeadlineScanEnd(now)), query.Or(query.Equal("lease_expires_at", int64(0)), query.LessThanOrEqual("lease_expires_at", providerDeadlineScanEnd(now))))).OrderBy(query.Ascending("due_at")).Limit(limit).Build()
 	if err != nil {
 		return 0, err
 	}
@@ -573,9 +587,12 @@ func (s *WorkerStore) processProviderCommits(ctx context.Context, limit int) (in
 	candidates := []providerCommitCandidate{}
 	for rows.Next() {
 		var value providerCommitCandidate
-		if err := rows.Scan(&value.id, &value.runKey, &value.workspaceID, &value.connectorKey, &value.providerKey, &value.connectionKey, &value.operationKey, &value.payload, &value.status, &value.attemptCount, &value.fencingToken, &value.dueAt, &value.leaseExpiresAt); err != nil {
+		if err := rows.Scan(&value.id, &value.runKey, &value.workspaceID, &value.connectorKey, &value.providerKey, &value.connectionKey, &value.operationKey, &value.payload, &value.status, &value.attemptCount, &value.traceExecutionID, &value.traceContext, &value.traceAttempt, &value.fencingToken, &value.dueAt, &value.leaseExpiresAt); err != nil {
 			_ = rows.Close()
 			return 0, err
+		}
+		if strings.TrimSpace(value.traceExecutionID) == "" {
+			value.traceExecutionID = providerRunExecutionID(value.workspaceID, providerRunKindCommit, value.connectionKey, value.runKey)
 		}
 		ready, err := providerDeadlineReady(value.dueAt, value.leaseExpiresAt, now)
 		if err != nil {
@@ -594,7 +611,7 @@ func (s *WorkerStore) processProviderCommits(ctx context.Context, limit int) (in
 	processed := 0
 	var firstErr error
 	for _, candidate := range candidates {
-		claim, values, err := query.NewUpdateBuilder(s.dialect, providerRunTable).Set("status", "processing").Set("lease_owner", s.workerID).Set("lease_expires_at", now.Add(time.Minute).UnixMilli()).Set("fencing_token", candidate.fencingToken+1).Set("updated_at", now.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, candidate.workspaceID, providerRunTable, strconv.FormatInt(candidate.id, 10)), query.And(query.Equal("run_kind", providerRunKindCommit), query.Equal("id", candidate.id), query.Equal("status", candidate.status), query.Equal("fencing_token", candidate.fencingToken), query.Equal("due_at", candidate.dueAt), query.Equal("lease_expires_at", candidate.leaseExpiresAt)))).Build()
+		claim, values, err := query.NewUpdateBuilder(s.dialect, providerRunTable).Set("status", "processing").Set("lease_owner", s.workerID).Set("lease_expires_at", now.Add(time.Minute).UnixMilli()).Set("fencing_token", candidate.fencingToken+1).SetExpression("trace_attempt", query.Add(query.Column("trace_attempt"), query.Value(1))).Set("updated_at", now.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, candidate.workspaceID, providerRunTable, strconv.FormatInt(candidate.id, 10)), query.And(query.Equal("run_kind", providerRunKindCommit), query.Equal("id", candidate.id), query.Equal("status", candidate.status), query.Equal("trace_attempt", candidate.traceAttempt), query.Equal("fencing_token", candidate.fencingToken), query.Equal("due_at", candidate.dueAt), query.Equal("lease_expires_at", candidate.leaseExpiresAt)))).Build()
 		if err != nil {
 			return processed, err
 		}
@@ -606,26 +623,43 @@ func (s *WorkerStore) processProviderCommits(ctx context.Context, limit int) (in
 			continue
 		}
 		processed++
-		_, deliveryErr := s.delivery.Accept(ctx, integrationmodel.DeliveryRequest{MessageID: candidate.runKey, DeduplicationKey: candidate.runKey, WorkspaceID: candidate.workspaceID, ConnectorKey: candidate.connectorKey, ConnectionKey: candidate.connectionKey, Operation: candidate.operationKey, Payload: json.RawMessage(candidate.payload)})
-		status, dueAt, attempt := "succeeded", int64(0), candidate.attemptCount
-		if deliveryErr != nil {
-			status, attempt, dueAt = "failed", candidate.attemptCount+1, now.Add(integrationEventRetryDelay(candidate.attemptCount+1)).UnixMilli()
-			if attempt >= 5 {
-				status, dueAt = "dead_letter", int64(0)
-			}
-			if firstErr == nil {
-				firstErr = deliveryErr
-			}
+		candidate.traceAttempt++
+		deliveryErr, persistErr := s.executeProviderCommit(ctx, candidate, now)
+		if persistErr != nil {
+			return processed, persistErr
 		}
-		update, values, err := query.NewUpdateBuilder(s.dialect, providerRunTable).Set("status", status).Set("attempt_count", attempt).Set("due_at", dueAt).Set("lease_owner", "").Set("lease_expires_at", int64(0)).Set("updated_at", now.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, candidate.workspaceID, providerRunTable, strconv.FormatInt(candidate.id, 10)), query.And(query.Equal("run_kind", providerRunKindCommit), query.Equal("id", candidate.id), query.Equal("lease_owner", s.workerID), query.Equal("fencing_token", candidate.fencingToken+1)))).Build()
-		if err != nil {
-			return processed, err
-		}
-		if _, err := s.database.ExecContext(ctx, update, values...); err != nil {
-			return processed, err
+		if deliveryErr != nil && firstErr == nil {
+			firstErr = deliveryErr
 		}
 	}
 	return processed, firstErr
+}
+
+func (s *WorkerStore) executeProviderCommit(ctx context.Context, candidate providerCommitCandidate, now time.Time) (deliveryErr, persistErr error) {
+	ctx, span := startProviderRunTrace(ctx, providerTraceWork{executionID: candidate.traceExecutionID, traceContext: candidate.traceContext, runKind: providerRunKindCommit, traceAttempt: candidate.traceAttempt, dueAt: candidate.dueAt}, now)
+	defer func() {
+		traceErr := deliveryErr
+		if persistErr != nil {
+			traceErr = persistErr
+		}
+		finishProviderRunTrace(span, "succeeded", traceErr)
+	}()
+	_, deliveryErr = s.delivery.Accept(ctx, integrationmodel.DeliveryRequest{MessageID: candidate.runKey, DeduplicationKey: candidate.runKey, WorkspaceID: candidate.workspaceID, ConnectorKey: candidate.connectorKey, ConnectionKey: candidate.connectionKey, Operation: candidate.operationKey, Payload: json.RawMessage(candidate.payload)})
+	status, dueAt, attempt := "succeeded", int64(0), candidate.attemptCount
+	if deliveryErr != nil {
+		status, attempt, dueAt = "failed", candidate.attemptCount+1, now.Add(integrationEventRetryDelay(candidate.attemptCount+1)).UnixMilli()
+		if attempt >= 5 {
+			status, dueAt = "dead_letter", int64(0)
+		}
+	}
+	update, values, err := query.NewUpdateBuilder(s.dialect, providerRunTable).Set("status", status).Set("attempt_count", attempt).Set("due_at", dueAt).Set("lease_owner", "").Set("lease_expires_at", int64(0)).Set("updated_at", now.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, candidate.workspaceID, providerRunTable, strconv.FormatInt(candidate.id, 10)), query.And(query.Equal("run_kind", providerRunKindCommit), query.Equal("id", candidate.id), query.Equal("lease_owner", s.workerID), query.Equal("fencing_token", candidate.fencingToken+1), query.Equal("trace_attempt", candidate.traceAttempt)))).Build()
+	if err != nil {
+		return deliveryErr, err
+	}
+	if _, err := s.database.ExecContext(ctx, update, values...); err != nil {
+		return deliveryErr, err
+	}
+	return deliveryErr, nil
 }
 
 func (s *WorkerStore) ProcessDueReconciliations(ctx context.Context, limit int) (int, error) {

@@ -129,6 +129,9 @@ func TestFactoryAssemblesDeploymentNeutralModuleBinding(t *testing.T) {
 	if err := monitoringProvider.Descriptor().Validate(); err != nil || monitoringProvider.Descriptor().Owner != "integration" {
 		t.Fatalf("monitoring descriptor=%+v err=%v", monitoringProvider.Descriptor(), err)
 	}
+	if _, ok := monitoringProvider.(monitoringmodulehost.TraceDetailResolver); !ok {
+		t.Fatal("Integration Module monitoring bridge does not expose source-owned Trace details")
+	}
 	if observation, err := monitoringProvider.Observe(t.Context()); err != nil || observation.Validate() != nil {
 		t.Fatalf("monitoring observation=%+v err=%v", observation, err)
 	}

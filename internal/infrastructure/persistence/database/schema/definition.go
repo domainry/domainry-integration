@@ -71,6 +71,7 @@ func indexes() []struct {
 		{"idx_integration_provider_rate_window", IntegrationProviderRateLimitsTable, []string{"window_started_at"}},
 		{"idx_integration_provider_run_due", IntegrationProviderRunsTable, []string{"run_kind", "status", "due_at", "lease_expires_at"}},
 		{"idx_integration_provider_run_workspace_due", IntegrationProviderRunsTable, []string{"run_kind", "workspace_id", "due_at", "connection_key", "task_key", "status", "lease_expires_at"}},
+		{"idx_integration_provider_run_trace", IntegrationProviderRunsTable, []string{"workspace_id", "trace_execution_id"}},
 		{"idx_integration_external_identities_actor", IntegrationExternalIdentitiesTable, []string{"actor_id", "role_key"}},
 		{"idx_web_push_subscription_user", IntegrationWebPushSubscriptionsTable, []string{"workspace_id", "user_id", "status"}},
 		{"idx_integration_connection_account_owner", IntegrationConnectionAccountsTable, []string{"workspace_id", "scope", "owner_user_id", "connection_key"}},
@@ -171,6 +172,7 @@ func providerRunsTable(r modulehost.Dialect) *ormschema.TableBuilder {
 		scope("workspace_id"), req("run_kind", ormschema.TextKey(32)), scope("run_key"),
 		scope("connector_key"), scope("provider_key"), scope("connection_key"), scope("task_key"),
 		integer("state_version"), key("operation_key"), key("contract_sha256"), text("payload_json"),
+		req("trace_execution_id", ormschema.TextKey(191)).DefaultValue(""), req("trace_context", ormschema.Text()).DefaultValue("{}"), integerWithDefault("trace_attempt", 0),
 		opt("progress_json", ormschema.Text()), req("status", ormschema.TextKey(32)), key("last_error_code"), integer("attempt_count"), timestamp("due_at"), optionalTimestamp("last_success_at"), integerWithDefault("wake_sequence", 0),
 		key("lease_owner"), optionalTimestamp("lease_expires_at"), integer("fencing_token"), timestamp("created_at"), timestamp("updated_at"),
 	).Unique("workspace_id", "run_kind", "connection_key", "run_key")
