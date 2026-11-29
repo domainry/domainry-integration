@@ -3,10 +3,11 @@ module github.com/domainry/domainry-integration
 go 1.26.0
 
 require (
-	github.com/domainry/domainry-foundation v0.2.29
+	github.com/domainry/domainry-foundation v0.2.32
 	github.com/domainry/domainry-identity-sdk v0.1.46
 	github.com/domainry/domainry-integration-sdk v0.1.31
 	github.com/domainry/domainry-metadata-sdk v0.1.21
+	github.com/domainry/domainry-monitoring-sdk v0.2.2
 	github.com/domainry/domainry-orm v0.1.34
 	go.uber.org/zap v1.27.1
 	golang.org/x/oauth2 v0.36.0

@@ -42,7 +42,7 @@ func TestStandaloneOAuthConfigurationAndSessionSurviveProcessRestart(t *testing.
 	start := func() {
 		t.Helper()
 		child = exec.Command(os.Args[0], "-test.run=^TestStandaloneOAuthChild$")
-		child.Env = append(os.Environ(), "DOMAINRY_OAUTH_PROCESS_TEST=1", "INTEGRATION_RUNTIME_ID=oauth-process", "INTEGRATION_SERVICE_TOKEN=isolated-service-token", "INTEGRATION_MASTER_KEY="+base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))), "INTEGRATION_SQLITE_PATH="+path, "INTEGRATION_HTTP_ADDRESS="+address)
+		child.Env = append(os.Environ(), "DOMAINRY_OAUTH_PROCESS_TEST=1", "INTEGRATION_RUNTIME_ID=oauth-process", "INTEGRATION_SERVICE_TOKEN=isolated-service-token", "INTEGRATION_OPERATIONS_ACCESS_TOKEN=isolated-operations-token", "INTEGRATION_MASTER_KEY="+base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))), "INTEGRATION_SQLITE_PATH="+path, "INTEGRATION_HTTP_ADDRESS="+address)
 		child.Stdout, child.Stderr = os.Stdout, os.Stderr
 		if err := child.Start(); err != nil {
 			t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	integrationsdk "github.com/domainry/domainry-integration-sdk"
+	"github.com/domainry/domainry-integration/internal/monitoringmodel"
 	"github.com/domainry/domainry-orm/query"
 )
 
@@ -14,6 +15,35 @@ var _ integrationsdk.ProviderRunMonitoring = (*ManagementStore)(nil)
 
 func (s *ManagementStore) ProviderRunSnapshot(ctx context.Context) (integrationsdk.ProviderRunSnapshot, error) {
 	return s.providerRunSnapshot(ctx, time.Now().UTC())
+}
+
+func (s *ManagementStore) IntegrationMonitoringSnapshot(ctx context.Context, observedAt time.Time) (monitoringmodel.PersistenceSnapshot, error) {
+	observedAt = observedAt.UTC()
+	run, err := s.providerRunSnapshot(ctx, observedAt)
+	if err != nil {
+		return monitoringmodel.PersistenceSnapshot{}, err
+	}
+	result := monitoringmodel.PersistenceSnapshot{Run: run, DeliveryWindow: monitoringmodel.DeliveryWindow}
+	windowStart := observedAt.Add(-monitoringmodel.DeliveryWindow).UnixMilli()
+	windowEnd := observedAt.UnixMilli()
+	for _, outcome := range []struct {
+		status string
+		count  *int64
+	}{{status: "succeeded", count: &result.DeliveryGood}, {status: "failed", count: &result.DeliveryBad}} {
+		statement, args, buildErr := query.NewSelectBuilder(s.dialect, "_integration_invocations").
+			Projections(query.Project(query.CountAll())).Where(query.And(
+			query.Equal("status", outcome.status), query.NotEqual("operation", connectionTestOperation),
+			query.GreaterThanOrEqual("updated_at", windowStart), query.LessThanOrEqual("updated_at", windowEnd),
+		)).Build()
+		if buildErr != nil {
+			return monitoringmodel.PersistenceSnapshot{}, buildErr
+		}
+		if scanErr := s.database.QueryRowContext(ctx, statement, args...).Scan(outcome.count); scanErr != nil {
+			return monitoringmodel.PersistenceSnapshot{}, fmt.Errorf("observe Integration Provider delivery %s: %w", outcome.status, scanErr)
+		}
+	}
+	result.DeliveryTotal = result.DeliveryGood + result.DeliveryBad
+	return result, nil
 }
 
 func (s *ManagementStore) providerRunSnapshot(ctx context.Context, now time.Time) (integrationsdk.ProviderRunSnapshot, error) {

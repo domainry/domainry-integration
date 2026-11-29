@@ -63,7 +63,18 @@ func (s *Service) StartWorkers(ctx context.Context, interval time.Duration, limi
 			return workerplatform.TickResult{Worked: processed > 0, ProcessedCount: processed}, err
 		}))
 	}
-	return workerplatform.Join(done...)
+	joined := workerplatform.Join(done...)
+	if lifecycle, ok := s.Binding.(interface{ SetMonitoringProviderWorkerRunning(bool) }); ok {
+		lifecycle.SetMonitoringProviderWorkerRunning(true)
+		observed := make(chan struct{})
+		go func() {
+			defer close(observed)
+			<-joined
+			lifecycle.SetMonitoringProviderWorkerRunning(false)
+		}()
+		return observed
+	}
+	return joined
 }
 
 // BindSubjectLifecyclePersistence enables owner-side subject erasure only after

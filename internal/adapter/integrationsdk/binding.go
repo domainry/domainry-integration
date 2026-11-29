@@ -10,21 +10,25 @@ import (
 	integrationsdk "github.com/domainry/domainry-integration-sdk"
 	integrationapplication "github.com/domainry/domainry-integration/internal/application/integration"
 	integrationmodel "github.com/domainry/domainry-integration/internal/domain/integration/model"
+	"github.com/domainry/domainry-integration/internal/monitoringmodel"
+	monitoringmodulehost "github.com/domainry/domainry-monitoring-sdk/modulehost"
 )
 
 type Binding struct {
-	mode          integrationsdk.DeploymentMode
-	service       *integrationapplication.Service
-	management    integrationsdk.Management
-	apiKeys       integrationsdk.APIKeyAuthentication
-	accounts      integrationsdk.ConnectionAccounts
-	accountReads  *integrationapplication.AccountReadService
-	accountWrites *integrationapplication.AccountWriteService
-	subjects      integrationsdk.SubjectLifecycle
-	accountAdmin  integrationsdk.ConnectionAccountAdministration
-	routed        integrationsdk.RoutedWebhooks
-	workers       integrationsdk.LocalWorkers
-	adapters      []modulehttp.Adapter
+	mode              integrationsdk.DeploymentMode
+	service           *integrationapplication.Service
+	management        integrationsdk.Management
+	apiKeys           integrationsdk.APIKeyAuthentication
+	accounts          integrationsdk.ConnectionAccounts
+	accountReads      *integrationapplication.AccountReadService
+	accountWrites     *integrationapplication.AccountWriteService
+	subjects          integrationsdk.SubjectLifecycle
+	accountAdmin      integrationsdk.ConnectionAccountAdministration
+	routed            integrationsdk.RoutedWebhooks
+	workers           integrationsdk.LocalWorkers
+	adapters          []modulehttp.Adapter
+	monitoring        monitoringmodulehost.Provider
+	monitoringRuntime *monitoringmodel.RuntimeState
 }
 
 func NewBinding(mode integrationsdk.DeploymentMode, service *integrationapplication.Service, management integrationsdk.Management, workers ...integrationsdk.LocalWorkers) (*Binding, error) {
@@ -98,6 +102,19 @@ func (b *Binding) SetHTTPAdapters(adapters []modulehttp.Adapter) {
 }
 func (b *Binding) HTTPAdapters() []modulehttp.Adapter {
 	return append([]modulehttp.Adapter(nil), b.adapters...)
+}
+
+func (b *Binding) SetMonitoring(provider monitoringmodulehost.Provider, runtime *monitoringmodel.RuntimeState) {
+	b.monitoring = provider
+	b.monitoringRuntime = runtime
+}
+
+func (b *Binding) MonitoringProvider() monitoringmodulehost.Provider { return b.monitoring }
+
+func (b *Binding) SetMonitoringProviderWorkerRunning(running bool) {
+	if b != nil && b.monitoringRuntime != nil {
+		b.monitoringRuntime.SetWorkerRunning(running)
+	}
 }
 func (*Binding) AuthorizationActions() ([]actioncontract.ActionDefinition, error) {
 	return integrationsdk.IntegrationAuthorizationActions()

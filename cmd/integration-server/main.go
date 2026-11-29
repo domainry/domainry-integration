@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -28,6 +29,11 @@ import (
 	"github.com/domainry/domainry-integration/internal/infrastructure/connectortransport"
 	integrationmigration "github.com/domainry/domainry-integration/internal/infrastructure/persistence/database/migration"
 	"github.com/domainry/domainry-integration/internal/infrastructure/security"
+	monitoringsdk "github.com/domainry/domainry-monitoring-sdk"
+	monitoringcontract "github.com/domainry/domainry-monitoring-sdk/contract"
+	monitoringmodulehost "github.com/domainry/domainry-monitoring-sdk/modulehost"
+	monitoringopenmetrics "github.com/domainry/domainry-monitoring-sdk/openmetrics"
+	monitoringtargethttp "github.com/domainry/domainry-monitoring-sdk/targethttp"
 	ormdialect "github.com/domainry/domainry-orm/dialect"
 	_ "modernc.org/sqlite"
 )
@@ -94,6 +100,33 @@ func run() (runErr error) {
 		return err
 	}
 	defer service.Close(context.Background())
+	providerBinding, ok := service.Binding.(interface {
+		MonitoringProvider() monitoringmodulehost.Provider
+	})
+	if !ok || providerBinding.MonitoringProvider() == nil {
+		return errors.New("Integration monitoring provider is unavailable")
+	}
+	monitoringProvider := providerBinding.MonitoringProvider()
+	monitoringHost := standaloneMonitoringHost{
+		identity: monitoringcontract.Identity{ServiceName: "domainry-integration", ServiceVersion: strings.TrimSpace(os.Getenv("DOMAINRY_SERVICE_VERSION"))},
+		provider: monitoringProvider,
+	}
+	if monitoringHost.identity.ServiceVersion == "" {
+		monitoringHost.identity.ServiceVersion = "dev"
+	}
+	if err = observability.RegisterMetricsProvider(processhost.MetricsProviderFunc(func(metricsCtx context.Context, writer io.Writer) error {
+		return monitoringopenmetrics.WriteHost(metricsCtx, writer, application.RuntimeID, monitoringHost)
+	})); err != nil {
+		return err
+	}
+	operationsToken := strings.TrimSpace(os.Getenv("INTEGRATION_OPERATIONS_ACCESS_TOKEN"))
+	if operationsToken == "" {
+		return errors.New("INTEGRATION_OPERATIONS_ACCESS_TOKEN is required")
+	}
+	monitoringTarget, err := monitoringtargethttp.New(monitoringtargethttp.Config{Application: monitoringsdk.ApplicationRef{RuntimeID: application.RuntimeID}, Host: monitoringHost, Token: operationsToken})
+	if err != nil {
+		return err
+	}
 	switch persistence := strings.TrimSpace(os.Getenv("INTEGRATION_SUBJECT_LIFECYCLE_PERSISTENCE")); persistence {
 	case "":
 		// Subject lifecycle endpoints remain fail-closed until a deployment that
@@ -109,7 +142,7 @@ func run() (runErr error) {
 	if address == "" {
 		address = ":8080"
 	}
-	server := &http.Server{Addr: address, Handler: observability.Handler("public", service.Handler), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: address, Handler: integrationHTTPHandler(service.Handler, monitoringTarget.Routes(), observability), ReadHeaderTimeout: 5 * time.Second}
 	startupFailure = logging.Failure{Stage: "listener_bind", Dependency: "public_listener"}
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
@@ -136,6 +169,37 @@ func run() (runErr error) {
 		defer release()
 		return server.Shutdown(shutdownCtx)
 	}
+}
+
+type standaloneMonitoringHost struct {
+	identity monitoringcontract.Identity
+	provider monitoringmodulehost.Provider
+}
+
+func (host standaloneMonitoringHost) Identity() monitoringcontract.Identity { return host.identity }
+func (host standaloneMonitoringHost) Providers() []monitoringmodulehost.Provider {
+	return []monitoringmodulehost.Provider{host.provider}
+}
+
+func integrationHTTPHandler(public, operations http.Handler, observability *processhost.Host) http.Handler {
+	if public == nil {
+		public = http.NotFoundHandler()
+	}
+	if operations == nil {
+		operations = http.NotFoundHandler()
+	}
+	if observability != nil {
+		public = observability.Handler("public", public)
+		operations = observability.Handler("ops", operations)
+	}
+	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/metrics", monitoringsdk.InternalDescriptorPath, monitoringsdk.InternalSnapshotPath:
+			operations.ServeHTTP(response, request)
+		default:
+			public.ServeHTTP(response, request)
+		}
+	})
 }
 
 type standaloneHost struct {

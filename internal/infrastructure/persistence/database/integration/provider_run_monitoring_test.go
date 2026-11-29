@@ -55,6 +55,31 @@ func TestProviderRunSnapshotAggregatesOnlyStateRunsAndCurrentRateWindow(t *testi
 	}
 }
 
+func TestIntegrationMonitoringSnapshotUsesTerminalProviderInvocations(t *testing.T) {
+	database, dialect := webPushTestDatabase(t, "integration-monitoring-deliveries")
+	store := NewManagementStore(database, dialect, nil, nil)
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	insert := func(id, operation, status string, updatedAt time.Time) {
+		if _, err := database.ExecContext(t.Context(), `INSERT INTO _integration_invocations (invocation_id,workspace_id,connector_key,provider_key,connection_key,operation,status,duration_ms,request_ref,response_ref,error,event_id,object_key,record_id,workflow_execution_id,metadata_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			id, "workspace-a", "crm", "probe", "primary", operation, status, 10, id, nil, nil, nil, nil, nil, nil, `{}`, updatedAt.UnixMilli(), updatedAt.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("success", "send", "succeeded", now.Add(-time.Minute))
+	insert("failure", "send", "failed", now.Add(-2*time.Minute))
+	insert("running", "send", "running", now.Add(-time.Minute))
+	insert("probe", connectionTestOperation, "succeeded", now.Add(-time.Minute))
+	insert("old-failure", "send", "failed", now.Add(-10*time.Minute))
+
+	snapshot, err := store.IntegrationMonitoringSnapshot(t.Context(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.DeliveryWindow != 5*time.Minute || snapshot.DeliveryTotal != 2 || snapshot.DeliveryGood != 1 || snapshot.DeliveryBad != 1 {
+		t.Fatalf("delivery monitoring snapshot=%+v", snapshot)
+	}
+}
+
 func TestProviderRunSnapshotAggregatesVerifiedGooglePushInboxWithoutExposingAccounts(t *testing.T) {
 	database, dialect := webPushTestDatabase(t, "google-push-monitoring")
 	store := NewManagementStore(database, dialect, nil, nil)

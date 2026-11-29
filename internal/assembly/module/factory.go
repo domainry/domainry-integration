@@ -20,6 +20,8 @@ import (
 	integrationpersistence "github.com/domainry/domainry-integration/internal/infrastructure/persistence/database/integration"
 	databaseschema "github.com/domainry/domainry-integration/internal/infrastructure/persistence/database/schema"
 	googlequota "github.com/domainry/domainry-integration/internal/infrastructure/providerquota/googlecloud"
+	integrationmonitoring "github.com/domainry/domainry-integration/internal/monitoring"
+	"github.com/domainry/domainry-integration/internal/monitoringmodel"
 	modulehttp "github.com/domainry/domainry-integration/internal/transport/http/module"
 	metadatasdk "github.com/domainry/domainry-metadata-sdk"
 )
@@ -142,6 +144,19 @@ func OpenHosted(ctx context.Context, application integrationsdk.ApplicationRef, 
 	binding.SetConnectionAccountWrites(integrationapplication.NewAccountWriteService(management, accountwrite.Codec{}, operations, operations))
 	binding.SetRoutedWebhooks(routedWebhooks)
 	binding.SetSubjectLifecycle(integrationsdkadapter.NewSubjectLifecycleBinding(integrationapplication.NewSubjectLifecycleService(integrationpersistence.NewSubjectLifecycleStore(host.Database(), host.Dialect(), definitions, subjectLifecyclePersistence))))
+	workerLanes := 1
+	topology := "saas"
+	if mode == integrationsdk.DeploymentModeModule {
+		workerLanes = 2
+		topology = "module"
+	}
+	providerConfigured := len(host.Providers().Descriptors()) > 0
+	monitoringRuntime := monitoringmodel.NewRuntimeState(integrationpersistence.ProviderTaskExecutionConcurrency*workerLanes, providerConfigured, providerConfigured)
+	monitoringProvider, err := integrationmonitoring.NewProvider(integrationmonitoring.Sources{Persistence: management, Runtime: monitoringRuntime.Snapshot}, topology)
+	if err != nil {
+		return nil, err
+	}
+	binding.SetMonitoring(monitoringProvider, monitoringRuntime)
 	if mode == integrationsdk.DeploymentModeModule {
 		adapter, err := modulehttp.NewAdapter(binding)
 		if err != nil {

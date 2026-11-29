@@ -52,7 +52,7 @@ func (m providerCapacityModel) plan() providerCapacityPlan {
 	tasksPerSecond := float64(m.accounts) * m.executionsPerAccountPerHour / float64(time.Hour/time.Second)
 	requiredRatePerMinute := int64(math.Ceil(tasksPerSecond * 60 / m.targetUtilization))
 	requiredConcurrency := int(math.Ceil(tasksPerSecond * m.providerLatencyP95.Seconds() / m.targetUtilization))
-	processConcurrency := min(providerTaskExecutionConcurrency, providerCapacityDefaultBatch)
+	processConcurrency := min(ProviderTaskExecutionConcurrency, providerCapacityDefaultBatch)
 	requiredProcesses := int(math.Ceil(float64(requiredConcurrency) / float64(processConcurrency)))
 	workspaceRate := float64(providerWorkspaceRatePerMinute) * m.targetUtilization
 	accountsPerWorkspace := int64(math.Floor(workspaceRate * 60 / m.executionsPerAccountPerHour))

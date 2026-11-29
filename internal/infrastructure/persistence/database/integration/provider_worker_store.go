@@ -30,7 +30,7 @@ const (
 	// bounded so one process can overlap vendor latency without creating an
 	// unbounded goroutine or database-write burst. The connection lease below
 	// continues to serialize tasks that belong to the same connection.
-	providerTaskExecutionConcurrency = 32
+	ProviderTaskExecutionConcurrency = 32
 )
 
 type WorkerStore struct {
@@ -158,7 +158,7 @@ func (s *WorkerStore) processProviderTasks(ctx context.Context, limit int) (int,
 		}
 		if len(claimedTasks) > 0 {
 			processed += len(claimedTasks)
-			concurrency := min(providerTaskExecutionConcurrency, len(claimedTasks))
+			concurrency := min(ProviderTaskExecutionConcurrency, len(claimedTasks))
 			jobs := make(chan claimedProviderTask)
 			var workers sync.WaitGroup
 			var errorMu sync.Mutex

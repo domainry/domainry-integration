@@ -19,6 +19,7 @@ import (
 	identitysdk "github.com/domainry/domainry-identity-sdk"
 	integrationsdk "github.com/domainry/domainry-integration-sdk"
 	"github.com/domainry/domainry-integration-sdk/modulehost"
+	monitoringmodulehost "github.com/domainry/domainry-monitoring-sdk/modulehost"
 	ormdialect "github.com/domainry/domainry-orm/dialect"
 	_ "modernc.org/sqlite"
 )
@@ -117,6 +118,19 @@ func TestFactoryAssemblesDeploymentNeutralModuleBinding(t *testing.T) {
 	defer binding.Close(t.Context())
 	if err := binding.Descriptor().Validate(); err != nil {
 		t.Fatal(err)
+	}
+	monitoringBinding, ok := binding.(interface {
+		MonitoringProvider() monitoringmodulehost.Provider
+	})
+	if !ok || monitoringBinding.MonitoringProvider() == nil {
+		t.Fatal("binding does not expose source-owned Monitoring Provider")
+	}
+	monitoringProvider := monitoringBinding.MonitoringProvider()
+	if err := monitoringProvider.Descriptor().Validate(); err != nil || monitoringProvider.Descriptor().Owner != "integration" {
+		t.Fatalf("monitoring descriptor=%+v err=%v", monitoringProvider.Descriptor(), err)
+	}
+	if observation, err := monitoringProvider.Observe(t.Context()); err != nil || observation.Validate() != nil {
+		t.Fatalf("monitoring observation=%+v err=%v", observation, err)
 	}
 	if binding.Descriptor().Mode != integrationsdk.DeploymentModeModule {
 		t.Fatalf("mode=%q", binding.Descriptor().Mode)
