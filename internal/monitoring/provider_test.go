@@ -67,7 +67,7 @@ func TestIntegrationProviderPublishesRateQuotaRunWorkerAndDeliveryFacts(t *testi
 	if err != nil || observation.Validate() != nil {
 		t.Fatalf("observation=%+v err=%v validate=%v", observation, err, observation.Validate())
 	}
-	if observation.Status != monitoringcontract.OwnerStatusDegraded || len(observation.Capacities) != 3 || len(observation.Queues) != 1 || len(observation.Dependencies) != 1 || len(observation.SLOInputs) != 1 || len(observation.Controls) != 3 {
+	if observation.Status != monitoringcontract.OwnerStatusDegraded || len(observation.Capacities) != 3 || len(observation.Queues) != 1 || len(observation.Dependencies) != 1 || len(observation.SLOInputs) != 1 || len(observation.Controls) != 0 {
 		t.Fatalf("observation=%+v", observation)
 	}
 	values := map[string]monitoringcontract.CapacityObservation{}

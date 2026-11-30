@@ -20,9 +20,6 @@ const (
 	queueProviderRun            = "integration.provider_run"
 	dependencyProvider          = "integration.provider"
 	sloProviderDelivery         = "integration.provider_delivery"
-	controlPause                = "integration.pause"
-	controlReconcile            = "integration.reconcile"
-	controlRedrive              = "integration.redrive"
 	freshnessSeconds      int64 = 30
 )
 
@@ -55,7 +52,7 @@ func NewProvider(sources Sources, topology string) (*Provider, error) {
 	descriptor := monitoringcontract.SealOwnerDescriptor(monitoringcontract.OwnerDescriptor{
 		Owner: ownerIntegration, Module: ownerIntegration, Service: "domainry-integration", Topology: topology, FreshnessSeconds: freshnessSeconds,
 		CapacityKeys: []string{capacityGlobalRate, capacityProviderQuota, capacityWorkerSlots}, QueueKeys: []string{queueProviderRun},
-		DependencyKeys: []string{dependencyProvider}, SLOKeys: []string{sloProviderDelivery}, ControlKeys: []string{controlPause, controlReconcile, controlRedrive},
+		DependencyKeys: []string{dependencyProvider}, SLOKeys: []string{sloProviderDelivery},
 	})
 	return &Provider{sources: sources, descriptor: descriptor, now: func() time.Time { return time.Now().UTC() }}, nil
 }
@@ -106,11 +103,7 @@ func (provider *Provider) Observe(ctx context.Context) (monitoringcontract.Owner
 	observation := monitoringcontract.OwnerObservation{
 		Descriptor: provider.descriptor, ObservedAt: observedAt,
 		Capacities: capacities, Queues: []monitoringcontract.QueueObservation{queue}, Dependencies: []monitoringcontract.DependencyObservation{dependency},
-		SLOInputs: []monitoringcontract.SLOInput{slo}, Controls: []monitoringcontract.ControlDescriptor{
-			{Key: controlPause, Label: "Pause Integration provider work", Effect: "write", Risk: "medium", Permission: "integration.operations.pause"},
-			{Key: controlReconcile, Label: "Reconcile Integration provider work", Effect: "write", Risk: "medium", Permission: "integration.operations.reconcile"},
-			{Key: controlRedrive, Label: "Redrive Integration provider work", Effect: "write", Risk: "high", Permission: "integration.operations.redrive"},
-		},
+		SLOInputs: []monitoringcontract.SLOInput{slo}, Controls: []monitoringcontract.ControlDescriptor{},
 	}
 	observation.Status = integrationStatus(observation)
 	return observation.Normalize(), nil
