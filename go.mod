@@ -3,13 +3,14 @@ module github.com/domainry/domainry-integration
 go 1.26.0
 
 require (
-	github.com/domainry/domainry-foundation v0.2.32
+	github.com/domainry/domainry-foundation v0.2.35
 	github.com/domainry/domainry-identity-sdk v0.1.46
 	github.com/domainry/domainry-integration-sdk v0.1.31
 	github.com/domainry/domainry-metadata-sdk v0.1.21
 	github.com/domainry/domainry-monitoring-sdk v0.2.3
 	github.com/domainry/domainry-orm v0.1.34
 	go.opentelemetry.io/otel v1.45.0
+	go.opentelemetry.io/otel/sdk v1.45.0
 	go.opentelemetry.io/otel/trace v1.45.0
 	go.uber.org/zap v1.27.1
 	golang.org/x/oauth2 v0.36.0
@@ -27,7 +28,6 @@ require (
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.45.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.45.0 // indirect
 	go.opentelemetry.io/otel/metric v1.45.0 // indirect
-	go.opentelemetry.io/otel/sdk v1.45.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	golang.org/x/net v0.58.0 // indirect
