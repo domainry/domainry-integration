@@ -54,6 +54,7 @@ type operationsTriggerProbe struct {
 type backgroundOperationsTestProvider struct {
 	calls       int
 	commitCalls int
+	processErr  error
 }
 
 func (*backgroundOperationsTestProvider) Descriptor() connector.ProviderDescriptor {
@@ -71,6 +72,9 @@ func (*backgroundOperationsTestProvider) BackgroundTasks(connector.Connection) [
 }
 func (p *backgroundOperationsTestProvider) ProcessBackground(context.Context, connector.BackgroundRequest) (connector.BackgroundResult, error) {
 	p.calls++
+	if p.processErr != nil {
+		return connector.BackgroundResult{}, p.processErr
+	}
 	return connector.BackgroundResult{
 		State: json.RawMessage(`{"cursor":"next"}`), NextDueAt: time.Now().UTC().Add(time.Hour),
 		Events: []connector.BackgroundEvent{{ExternalID: "polled-1", EventType: "contact.changed", Payload: json.RawMessage(`{"contact":{"id":"contact-2"}}`)}},
