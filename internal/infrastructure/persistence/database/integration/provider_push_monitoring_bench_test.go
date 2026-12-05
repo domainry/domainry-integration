@@ -19,7 +19,7 @@ func BenchmarkGooglePushSnapshotAmong100kRecentReceipts(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	insert, err := tx.PrepareContext(context.Background(), `INSERT INTO _integration_provider_inbox (id,workspace_id,connector_key,provider_key,ingress_connection_key,external_id,route_kind,route_hash,route_bucket,payload_json,status,routed_count,received_at,published_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	insert, err := tx.PrepareContext(context.Background(), `INSERT INTO _integration_provider_inbox (id,tenant_id,connector_key,provider_key,ingress_connection_key,external_id,route_kind,route_hash,route_bucket,payload_json,status,routed_count,received_at,published_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		b.Fatal(err)
 	}

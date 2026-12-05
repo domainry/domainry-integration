@@ -42,11 +42,11 @@ func TestAccountWriteOAuthHTTPModuleSaaSAndRestart(t *testing.T) {
 				if vendor == "microsoft" {
 					config = map[string]any{"token_url": server.URL + "/token", "graph_base_url": server.URL + "/v1.0", "tenant_id": "tenant"}
 				}
-				_, err := f.binding.(sdk.OAuthApplicationsBinding).OAuthApplications().UpsertOAuthApplication(t.Context(), "workspace-a", "write-app", "admin", sdk.OAuthApplicationInput{ConnectorKey: connectorKey, ProviderKey: providerKey, Name: "Write fixture", ClientID: "client", ClientSecret: "private-client", RedirectURI: "https://product.example.test/callback", Scopes: up.scopes, ConnectionConfig: config, Enabled: true})
+				_, err := f.binding.(sdk.OAuthApplicationsBinding).OAuthApplications().UpsertOAuthApplication(t.Context(), "tenant-a", "write-app", "admin", sdk.OAuthApplicationInput{ConnectorKey: connectorKey, ProviderKey: providerKey, Name: "Write fixture", ClientID: "client", ClientSecret: "private-client", RedirectURI: "https://product.example.test/callback", Scopes: up.scopes, ConnectionConfig: config, Enabled: true})
 				if err != nil {
 					t.Fatal(err)
 				}
-				subject := sdk.ConnectionAccountSubject{WorkspaceID: "workspace-a", UserID: "user-a", Access: sdk.ConnectionAccountAccess{Personal: true}}
+				subject := sdk.ConnectionAccountSubject{TenantID: "tenant-a", UserID: "user-a", Access: sdk.ConnectionAccountAccess{Personal: true}}
 				oauth := f.binding.(sdk.OAuthAuthorizationsBinding).OAuthAuthorizations()
 				session, err := oauth.StartOAuthAuthorization(t.Context(), subject, sdk.OAuthAuthorizationInput{ApplicationKey: "write-app", Scope: sdk.ConnectionAccountScopePersonal, Scopes: up.scopes})
 				if err != nil {

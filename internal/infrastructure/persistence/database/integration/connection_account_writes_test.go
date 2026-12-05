@@ -75,16 +75,16 @@ func accountWriteFixture(t *testing.T) (*ManagementStore, *OperationsStore, *acc
 		key, owner string
 		scope      sdk.ConnectionAccountScope
 	}{
-		{"personal-a", "user-a", sdk.ConnectionAccountScopePersonal}, {"personal-b", "user-b", sdk.ConnectionAccountScopePersonal}, {"shared", "", sdk.ConnectionAccountScopeWorkspace},
+		{"personal-a", "user-a", sdk.ConnectionAccountScopePersonal}, {"personal-b", "user-b", sdk.ConnectionAccountScopePersonal}, {"shared", "", sdk.ConnectionAccountScopeTenant},
 	} {
 		createAccountConnection(t, store, item.key, item.key+"-token", item.owner, item.scope)
-		if err := store.saveConnectionGrant(t.Context(), "workspace-a", item.key, []string{"mail.send"}); err != nil {
+		if err := store.saveConnectionGrant(t.Context(), "tenant-a", item.key, []string{"mail.send"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ops := NewOperationsStore(store.transactions, store.dialect, store.delivery, nil, newTestDefinitionStore())
 	service := app.NewAccountWriteService(store, accountwrite.Codec{}, ops, ops)
-	subject := model.ConnectionAccountSubject{WorkspaceID: "workspace-a", UserID: "user-a", Access: model.ConnectionAccountAccess{Personal: true, Workspace: true}}
+	subject := model.ConnectionAccountSubject{TenantID: "tenant-a", UserID: "user-a", Access: model.ConnectionAccountAccess{Personal: true, Tenant: true}}
 	access, err := service.AuthorizeConnectionAccountWrite(t.Context(), subject, "shared", model.ConnectionAccountWriteOperation{Operation: mailwrite.SendOperationKey, ContractSHA256: mailwrite.OperationSHA256(mailwrite.SendOperationKey)})
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +103,7 @@ func TestAccountWriteStableIdentityBoundedReceiptAndCurrentAuthorization(t *test
 	if err != nil || out.Status != model.AccountWriteSucceeded || len(out.Receipt) == 0 || p.calls.Load() != 1 {
 		t.Fatal(out, err)
 	}
-	invocation, err := ops.GetInvocation(t.Context(), subject.WorkspaceID, out.InvocationID)
+	invocation, err := ops.GetInvocation(t.Context(), subject.TenantID, out.InvocationID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestAccountWriteStableIdentityBoundedReceiptAndCurrentAuthorization(t *test
 	if err != nil || otherOut.Status != model.AccountWriteNotFound {
 		t.Fatal("another actor saw receipt", otherOut, err)
 	}
-	if err := replaceWriteGrant(t.Context(), store, "workspace-a", "shared", []string{"mail.read"}); err != nil {
+	if err := replaceWriteGrant(t.Context(), store, "tenant-a", "shared", []string{"mail.read"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.ReadConnectionAccountWriteReceipt(t.Context(), subject, "shared", request); err == nil || p.calls.Load() != 1 {
@@ -148,15 +148,15 @@ func TestAccountWriteStableIdentityBoundedReceiptAndCurrentAuthorization(t *test
 }
 
 func TestAccountWriteAuthorityRejectsBeforeProviderIO(t *testing.T) {
-	for _, name := range []string{"foreign-personal", "wrong-workspace", "no-access", "wrong-principal", "scope-exceeds-principal", "wrong-source", "wrong-hash", "unknown-operation", "read-effect", "async", "missing-declaration", "missing-grant", "revoked-account", "unknown-payload-field", "invalid-recipient"} {
+	for _, name := range []string{"foreign-personal", "wrong-tenant", "no-access", "wrong-principal", "scope-exceeds-principal", "wrong-source", "wrong-hash", "unknown-operation", "read-effect", "async", "missing-declaration", "missing-grant", "revoked-account", "unknown-payload-field", "invalid-recipient"} {
 		t.Run(name, func(t *testing.T) {
 			store, _, p, service, subject, request := accountWriteFixture(t)
 			ctx, key := t.Context(), "shared"
 			switch name {
 			case "foreign-personal":
 				key = "personal-b"
-			case "wrong-workspace":
-				subject.WorkspaceID = "workspace-b"
+			case "wrong-tenant":
+				subject.TenantID = "tenant-b"
 			case "no-access":
 				subject.Access = model.ConnectionAccountAccess{}
 			case "wrong-principal":
@@ -176,7 +176,7 @@ func TestAccountWriteAuthorityRejectsBeforeProviderIO(t *testing.T) {
 			case "missing-declaration":
 				p.declared = false
 			case "missing-grant":
-				if err := replaceWriteGrant(ctx, store, subject.WorkspaceID, key, []string{"mail.read"}); err != nil {
+				if err := replaceWriteGrant(ctx, store, subject.TenantID, key, []string{"mail.read"}); err != nil {
 					t.Fatal(err)
 				}
 			case "revoked-account":
@@ -197,7 +197,7 @@ func TestAccountWriteAuthorityRejectsBeforeProviderIO(t *testing.T) {
 
 func TestAccountWriteExplicitScopeFreeOperationDoesNotRequireGrantRow(t *testing.T) {
 	store, ops, _, _, _, request := accountWriteFixture(t)
-	if _, err := store.database.ExecContext(t.Context(), "UPDATE _integration_connections SET granted_scopes_json=NULL WHERE workspace_id=? AND connection_key=?", request.ExpectedSource.WorkspaceID, request.ExpectedSource.ConnectionKey); err != nil {
+	if _, err := store.database.ExecContext(t.Context(), "UPDATE _integration_connections SET granted_scopes_json=NULL WHERE tenant_id=? AND connection_key=?", request.ExpectedSource.TenantID, request.ExpectedSource.ConnectionKey); err != nil {
 		t.Fatal(err)
 	}
 	if !ops.accountWriteScopesGranted(t.Context(), request.ExpectedSource, [][]string{{}}) {
@@ -319,14 +319,14 @@ func TestAccountWriteDisconnectPersistsSuccessAndRevokeHidesIt(t *testing.T) {
 	t.Run("revoke-during-call", func(t *testing.T) {
 		store, _, p, service, subject, request := accountWriteFixture(t)
 		p.during = func(connector.CallRequest) {
-			if err := replaceWriteGrant(t.Context(), store, subject.WorkspaceID, "shared", []string{"mail.read"}); err != nil {
+			if err := replaceWriteGrant(t.Context(), store, subject.TenantID, "shared", []string{"mail.read"}); err != nil {
 				t.Error(err)
 			}
 		}
 		if _, err := service.WriteConnectionAccount(t.Context(), subject, "shared", request); err == nil {
 			t.Fatal("revoked response exposed")
 		}
-		if err := replaceWriteGrant(t.Context(), store, subject.WorkspaceID, "shared", []string{"mail.send"}); err != nil {
+		if err := replaceWriteGrant(t.Context(), store, subject.TenantID, "shared", []string{"mail.send"}); err != nil {
 			t.Fatal(err)
 		}
 		out, err := service.ReadConnectionAccountWriteReceipt(t.Context(), subject, "shared", request)
@@ -379,9 +379,9 @@ func TestAccountWriteInterruptedClaimAndReceiptStorageFailureStayUncertain(t *te
 	}
 }
 
-func replaceWriteGrant(ctx context.Context, store *ManagementStore, workspace, key string, scopes []string) error {
+func replaceWriteGrant(ctx context.Context, store *ManagementStore, tenant, key string, scopes []string) error {
 	raw, _ := json.Marshal(scopes)
-	_, err := store.database.ExecContext(ctx, "UPDATE _integration_connections SET granted_scopes_json=? WHERE workspace_id=? AND connection_key=?", string(raw), workspace, key)
+	_, err := store.database.ExecContext(ctx, "UPDATE _integration_connections SET granted_scopes_json=? WHERE tenant_id=? AND connection_key=?", string(raw), tenant, key)
 	return err
 }
 
@@ -395,14 +395,14 @@ func TestAccountWriteFailuresNeverEnterOrStarveLegacyReconciliation(t *testing.T
 			t.Fatal(out, err)
 		}
 	}
-	if err := store.delivery.insertInvocation(t.Context(), "call:legacy", model.DeliveryRequest{MessageID: "legacy", WorkspaceID: subject.WorkspaceID, ConnectorKey: "crm", ConnectionKey: "shared", Operation: mailwrite.SendOperationKey}, deliveryConnection{Key: "shared", ProviderKey: "probe"}, []byte(`{}`)); err != nil {
+	if err := store.delivery.insertInvocation(t.Context(), "call:legacy", model.DeliveryRequest{MessageID: "legacy", TenantID: subject.TenantID, ConnectorKey: "crm", ConnectionKey: "shared", Operation: mailwrite.SendOperationKey}, deliveryConnection{Key: "shared", ProviderKey: "probe"}, []byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.delivery.finishInvocation(t.Context(), "workspace-a", "call:legacy", "failed", "", ""); err != nil {
+	if err := store.delivery.finishInvocation(t.Context(), "tenant-a", "call:legacy", "failed", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	worker := NewWorkerStore(store.transactions, store.dialect, store.delivery, ops, "worker")
-	values, err := worker.failedInvocationsAcrossWorkspaces(t.Context(), 1, time.Now())
+	values, err := worker.failedInvocationsAcrossTenants(t.Context(), 1, time.Now())
 	if err != nil || len(values) != 1 || values[0].InvocationID != "call:legacy" {
 		t.Fatal("account writes entered/starved generic reconciliation", values, err)
 	}

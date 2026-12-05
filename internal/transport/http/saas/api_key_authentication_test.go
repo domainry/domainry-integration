@@ -17,15 +17,15 @@ import (
 
 type apiKeyAuthenticationHTTPStub struct{ calls int }
 
-func (s *apiKeyAuthenticationHTTPStub) AuthenticateAPIKey(_ context.Context, token, workspace string) (sdk.APIKey, error) {
+func (s *apiKeyAuthenticationHTTPStub) AuthenticateAPIKey(_ context.Context, token, tenant string) (sdk.APIKey, error) {
 	s.calls++
 	if token == "unavailable" {
 		return sdk.APIKey{}, context.Canceled
 	}
-	if token != "itg_private" || workspace != "workspace-a" {
+	if token != "itg_private" || tenant != "tenant-a" {
 		return sdk.APIKey{}, sdk.ErrAPIKeyInvalid
 	}
-	return sdk.APIKey{Key: "service", WorkspaceID: workspace, ActorID: "service-a", RoleKey: "sales", Scopes: []string{"account.read"}, Status: "active"}, nil
+	return sdk.APIKey{Key: "service", TenantID: tenant, ActorID: "service-a", RoleKey: "sales", Scopes: []string{"account.read"}, Status: "active"}, nil
 }
 
 func TestUnauthorizedSaaSRequestRecordsRegisteredRouteTemplate(t *testing.T) {
@@ -51,10 +51,10 @@ func TestAPIKeyAuthenticationSaaSRequiresHostCredentialAndHidesInvalidToken(t *t
 		name, serviceToken, runtimeID, body string
 		status                              int
 	}{
-		{"missing host credential", "", "", `{"token":"itg_private","workspace_id":"workspace-a"}`, http.StatusUnauthorized},
-		{"invalid business token", "host-service-token", "runtime-a", `{"token":"bad","workspace_id":"workspace-a"}`, http.StatusUnauthorized},
-		{"owner unavailable", "host-service-token", "runtime-a", `{"token":"unavailable","workspace_id":"workspace-a"}`, http.StatusServiceUnavailable},
-		{"valid business token", "host-service-token", "runtime-a", `{"token":"itg_private","workspace_id":"workspace-a"}`, http.StatusOK},
+		{"missing host credential", "", "", `{"token":"itg_private","tenant_id":"tenant-a"}`, http.StatusUnauthorized},
+		{"invalid business token", "host-service-token", "runtime-a", `{"token":"bad","tenant_id":"tenant-a"}`, http.StatusUnauthorized},
+		{"owner unavailable", "host-service-token", "runtime-a", `{"token":"unavailable","tenant_id":"tenant-a"}`, http.StatusServiceUnavailable},
+		{"valid business token", "host-service-token", "runtime-a", `{"token":"itg_private","tenant_id":"tenant-a"}`, http.StatusOK},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, "/integration/v1/api-key-authentication", strings.NewReader(test.body))

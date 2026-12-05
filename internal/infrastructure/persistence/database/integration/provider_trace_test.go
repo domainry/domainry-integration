@@ -23,7 +23,7 @@ func TestProviderRunTraceContinuesDurableProducerWithSafeSelector(t *testing.T) 
 	traceID, _ := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
 	spanID, _ := trace.SpanIDFromHex("00f067aa0ba902b7")
 	producer := trace.ContextWithSpanContext(t.Context(), trace.NewSpanContext(trace.SpanContextConfig{TraceID: traceID, SpanID: spanID, TraceFlags: trace.FlagsSampled}))
-	executionID := providerRunExecutionID("workspace-a", providerRunKindState, "primary", "poll")
+	executionID := providerRunExecutionID("tenant-a", providerRunKindState, "primary", "poll")
 	producer = requestcontext.WithOwnerExecutionID(producer, executionID)
 	durable, err := json.Marshal(telemetry.CaptureAsyncLink(producer))
 	if err != nil {
@@ -54,15 +54,15 @@ func TestProviderRunMaterializationKeepsFrameworkTraceOutsideProviderState(t *te
 	traceID, _ := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
 	spanID, _ := trace.SpanIDFromHex("00f067aa0ba902b7")
 	producer := trace.ContextWithSpanContext(t.Context(), trace.NewSpanContext(trace.SpanContextConfig{TraceID: traceID, SpanID: spanID, TraceFlags: trace.FlagsSampled}))
-	if _, err := management.UpsertConnection(producer, "workspace-a", "primary", "admin", connectionInputForTraceTest()); err != nil {
+	if _, err := management.UpsertConnection(producer, "tenant-a", "primary", "admin", connectionInputForTraceTest()); err != nil {
 		t.Fatal(err)
 	}
 	var executionID, traceContext, payload string
 	var traceAttempt int
-	if err := database.QueryRowContext(t.Context(), `SELECT trace_execution_id,trace_context,trace_attempt,payload_json FROM _integration_provider_runs WHERE workspace_id=? AND run_kind=? AND run_key=?`, "workspace-a", providerRunKindState, "poll").Scan(&executionID, &traceContext, &traceAttempt, &payload); err != nil {
+	if err := database.QueryRowContext(t.Context(), `SELECT trace_execution_id,trace_context,trace_attempt,payload_json FROM _integration_provider_runs WHERE tenant_id=? AND run_kind=? AND run_key=?`, "tenant-a", providerRunKindState, "poll").Scan(&executionID, &traceContext, &traceAttempt, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if executionID != providerRunExecutionID("workspace-a", providerRunKindState, "primary", "poll") || !strings.Contains(traceContext, traceID.String()) || !strings.Contains(traceContext, executionID) || traceAttempt != 0 {
+	if executionID != providerRunExecutionID("tenant-a", providerRunKindState, "primary", "poll") || !strings.Contains(traceContext, traceID.String()) || !strings.Contains(traceContext, executionID) || traceAttempt != 0 {
 		t.Fatalf("execution=%q trace=%s attempt=%d", executionID, traceContext, traceAttempt)
 	}
 	if strings.Contains(payload, traceID.String()) || strings.Contains(payload, telemetry.AsyncPayloadKey) {
@@ -74,18 +74,18 @@ func connectionInputForTraceTest() integrationsdk.ConnectionInput {
 	return integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "background", Name: "Primary", Status: "active"}
 }
 
-func TestIntegrationTraceDetailIsWorkspaceScopedRedactedAndBounded(t *testing.T) {
+func TestIntegrationTraceDetailIsTenantScopedRedactedAndBounded(t *testing.T) {
 	database, dialect := webPushTestDatabase(t, "provider-run-trace-detail")
 	store := NewManagementStore(database, dialect, nil, nil)
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
-	executionID := providerRunExecutionID("workspace-a", providerRunKindState, "connection-secret", "poll")
-	if _, err := database.ExecContext(t.Context(), `INSERT INTO _integration_provider_runs (workspace_id,run_kind,run_key,connector_key,provider_key,connection_key,task_key,state_version,operation_key,contract_sha256,payload_json,trace_execution_id,trace_context,trace_attempt,progress_json,status,last_error_code,attempt_count,due_at,last_success_at,lease_owner,lease_expires_at,fencing_token,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		"workspace-a", providerRunKindState, "poll", "crm", "google", "connection-secret", "gmail_sync", 2, "", "contract-digest", `{"access_token":"payload-secret"}`, executionID, `{"trace_id":"trace-secret"}`, 2, `{"phase":"bootstrap.inbox","unit":"message","completed_units":40,"total_units":100,"initialization_complete":false}`, "failed", "google.http_429", 1, now.UnixMilli(), now.Add(-time.Minute).UnixMilli(), "worker-secret", now.Add(time.Minute).UnixMilli(), 8, now.Add(-time.Hour).UnixMilli(), now.UnixMilli()); err != nil {
+	executionID := providerRunExecutionID("tenant-a", providerRunKindState, "connection-secret", "poll")
+	if _, err := database.ExecContext(t.Context(), `INSERT INTO _integration_provider_runs (tenant_id,run_kind,run_key,connector_key,provider_key,connection_key,task_key,state_version,operation_key,contract_sha256,payload_json,trace_execution_id,trace_context,trace_attempt,progress_json,status,last_error_code,attempt_count,due_at,last_success_at,lease_owner,lease_expires_at,fencing_token,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		"tenant-a", providerRunKindState, "poll", "crm", "google", "connection-secret", "gmail_sync", 2, "", "contract-digest", `{"access_token":"payload-secret"}`, executionID, `{"trace_id":"trace-secret"}`, 2, `{"phase":"bootstrap.inbox","unit":"message","completed_units":40,"total_units":100,"initialization_complete":false}`, "failed", "google.http_429", 1, now.UnixMilli(), now.Add(-time.Minute).UnixMilli(), "worker-secret", now.Add(time.Minute).UnixMilli(), 8, now.Add(-time.Hour).UnixMilli(), now.UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	attempt := 2
 	request := monitoringcontract.TraceDetailRequest{ContractVersion: monitoringcontract.TraceDetailContractVersion, Owner: "integration", OwnerExecutionID: executionID, ContentReference: monitoringmodel.ContentReference("run", executionID), SpanKind: "integration", OperationKey: providerTaskTraceOperation, Attempt: &attempt}
-	principal := monitoringcontract.TraceDetailPrincipal{WorkspaceID: "workspace-a", SubjectID: "operator", RequestID: "0123456789abcdef0123456789abcdef"}
+	principal := monitoringcontract.TraceDetailPrincipal{TenantID: "tenant-a", SubjectID: "operator", RequestID: "0123456789abcdef0123456789abcdef"}
 	detail, err := store.IntegrationTraceDetail(t.Context(), request, principal)
 	if err != nil {
 		t.Fatal(err)
@@ -106,9 +106,9 @@ func TestIntegrationTraceDetailIsWorkspaceScopedRedactedAndBounded(t *testing.T)
 		}
 	}
 	foreign := principal
-	foreign.WorkspaceID = "workspace-b"
+	foreign.TenantID = "tenant-b"
 	if _, err = store.IntegrationTraceDetail(t.Context(), request, foreign); monitoringcontract.TraceDetailErrorCodeOf(err) != monitoringcontract.TraceDetailErrorNotFound {
-		t.Fatalf("cross-workspace lookup err=%v", err)
+		t.Fatalf("cross-tenant lookup err=%v", err)
 	}
 	request.ContentReference = monitoringmodel.ContentReference("run", "invented")
 	if _, err = store.IntegrationTraceDetail(t.Context(), request, principal); monitoringcontract.TraceDetailErrorCodeOf(err) != monitoringcontract.TraceDetailErrorNotFound {

@@ -16,7 +16,7 @@ func recordProviderWakeReceipts(
 	ctx context.Context,
 	database sqlhost.DBTX,
 	dialect modulehost.Dialect,
-	workspaceID, connectionKey, connectorKey, providerKey string,
+	tenantID, connectionKey, connectorKey, providerKey string,
 	inboxID int64,
 	publishedAt int64,
 	receivedAt time.Time,
@@ -24,9 +24,9 @@ func recordProviderWakeReceipts(
 ) error {
 	for taskKey, sequence := range sequences {
 		statement, args, err := query.NewInsertBuilder(dialect, providerWakeReceiptTable).
-			Columns("workspace_id", "inbox_id", "connector_key", "provider_key", "connection_key", "task_key", "wake_sequence", "status", "published_at", "received_at", "completed_at", "created_at", "updated_at").
-			Values(workspaceID, inboxID, connectorKey, providerKey, connectionKey, taskKey, sequence, "pending", publishedAt, receivedAt.UTC().UnixMilli(), int64(0), receivedAt.UTC().UnixMilli(), receivedAt.UTC().UnixMilli()).
-			OnConflictDoNothing("workspace_id", "inbox_id", "connection_key", "task_key").Build()
+			Columns("tenant_id", "inbox_id", "connector_key", "provider_key", "connection_key", "task_key", "wake_sequence", "status", "published_at", "received_at", "completed_at", "created_at", "updated_at").
+			Values(tenantID, inboxID, connectorKey, providerKey, connectionKey, taskKey, sequence, "pending", publishedAt, receivedAt.UTC().UnixMilli(), int64(0), receivedAt.UTC().UnixMilli(), receivedAt.UTC().UnixMilli()).
+			OnConflictDoNothing("tenant_id", "inbox_id", "connection_key", "task_key").Build()
 		if err != nil {
 			return err
 		}
@@ -41,7 +41,7 @@ func completeProviderWakeReceipts(ctx context.Context, database sqlhost.DBTX, di
 	statement, args, err := query.NewUpdateBuilder(dialect, providerWakeReceiptTable).
 		Set("status", "completed").Set("completed_at", now.UTC().UnixMilli()).Set("updated_at", now.UTC().UnixMilli()).
 		Where(query.And(
-			query.Equal("workspace_id", candidate.workspaceID), query.Equal("connection_key", candidate.connectionKey), query.Equal("task_key", candidate.taskKey),
+			query.Equal("tenant_id", candidate.tenantID), query.Equal("connection_key", candidate.connectionKey), query.Equal("task_key", candidate.taskKey),
 			query.Equal("status", "pending"), query.LessThanOrEqual("wake_sequence", candidate.wakeSequence),
 		)).Build()
 	if err != nil {
@@ -63,9 +63,9 @@ func cleanupProviderWakeReceipts(ctx context.Context, database sqlhost.DBTX, dia
 	return err
 }
 
-func deleteProviderWakeReceipts(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, workspaceID, connectionKey string) error {
+func deleteProviderWakeReceipts(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, tenantID, connectionKey string) error {
 	statement, args, err := query.NewDeleteBuilder(dialect, providerWakeReceiptTable).Where(query.And(
-		query.Equal("workspace_id", workspaceID), query.Equal("connection_key", connectionKey),
+		query.Equal("tenant_id", tenantID), query.Equal("connection_key", connectionKey),
 	)).Build()
 	if err != nil {
 		return err

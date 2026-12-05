@@ -76,8 +76,8 @@ func TestRoutedWebhookDeduplicatesRoutesAndCoalescesProviderTaskWake(t *testing.
 	management := NewManagementStore(database, dialect, nil, delivery)
 
 	ingress := upsertRoutedWebhookConnection(t, management, "platform", "gmail-push")
-	targetA := upsertRoutedWebhookConnection(t, management, "workspace-a", "gmail-a")
-	targetB := upsertRoutedWebhookConnection(t, management, "workspace-b", "gmail-b")
+	targetA := upsertRoutedWebhookConnection(t, management, "tenant-a", "gmail-a")
+	targetB := upsertRoutedWebhookConnection(t, management, "tenant-b", "gmail-b")
 	if err := management.replaceProviderAccountRoutes(t.Context(), targetA, json.RawMessage(`{
 		"provider_account":{"subject":"google-subject-a","routes":[{"kind":"email","value":"ada@example.com"},{"kind":"open_id","value":"ou_42"}]}
 	}`)); err != nil {
@@ -91,16 +91,16 @@ func TestRoutedWebhookDeduplicatesRoutesAndCoalescesProviderTaskWake(t *testing.
 
 	now := time.Date(2026, 9, 26, 8, 0, 0, 0, time.UTC)
 	future := now.Add(time.Hour).UnixMilli()
-	if _, err := database.ExecContext(t.Context(), `UPDATE _integration_provider_runs SET status='processing', lease_owner='worker-a', lease_expires_at=?, due_at=?, wake_sequence=5 WHERE workspace_id=? AND connection_key=? AND run_kind=? AND run_key=?`, future, future, targetA.WorkspaceID, targetA.Key, providerRunKindState, "gmail_sync"); err != nil {
+	if _, err := database.ExecContext(t.Context(), `UPDATE _integration_provider_runs SET status='processing', lease_owner='worker-a', lease_expires_at=?, due_at=?, wake_sequence=5 WHERE tenant_id=? AND connection_key=? AND run_kind=? AND run_key=?`, future, future, targetA.TenantID, targetA.Key, providerRunKindState, "gmail_sync"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.ExecContext(t.Context(), `UPDATE _integration_provider_runs SET status='failed', due_at=?, wake_sequence=7, attempt_count=4, last_error_code='temporary' WHERE workspace_id=? AND connection_key=? AND run_kind=? AND run_key=?`, future, targetB.WorkspaceID, targetB.Key, providerRunKindState, "gmail_sync"); err != nil {
+	if _, err := database.ExecContext(t.Context(), `UPDATE _integration_provider_runs SET status='failed', due_at=?, wake_sequence=7, attempt_count=4, last_error_code='temporary' WHERE tenant_id=? AND connection_key=? AND run_kind=? AND run_key=?`, future, targetB.TenantID, targetB.Key, providerRunKindState, "gmail_sync"); err != nil {
 		t.Fatal(err)
 	}
 
 	store := NewRoutedWebhookStore(database, dialect, delivery)
 	request := integrationsdk.WebhookRequest{
-		WorkspaceID: ingress.WorkspaceID, ConnectorKey: ingress.ConnectorKey, ConnectionKey: ingress.Key,
+		TenantID: ingress.TenantID, ConnectorKey: ingress.ConnectorKey, ConnectionKey: ingress.Key,
 		Headers: map[string][]string{"Authorization": {"Bearer valid"}, "X-Message-ID": {"message-1"}},
 		Body:    []byte(`{"message":"opaque"}`), ReceivedAt: now,
 	}
@@ -108,8 +108,8 @@ func TestRoutedWebhookDeduplicatesRoutesAndCoalescesProviderTaskWake(t *testing.
 	if err != nil || receipt.ExternalID != "message-1" || receipt.Routed != 2 || receipt.Duplicate {
 		t.Fatalf("receipt=%#v err=%v", receipt, err)
 	}
-	assertRoutedWebhookTask(t, database, targetA.WorkspaceID, targetA.Key, "processing", "worker-a", 6, now.UnixMilli(), 0, "")
-	assertRoutedWebhookTask(t, database, targetB.WorkspaceID, targetB.Key, "ready", "", 8, now.UnixMilli(), 0, "temporary")
+	assertRoutedWebhookTask(t, database, targetA.TenantID, targetA.Key, "processing", "worker-a", 6, now.UnixMilli(), 0, "")
+	assertRoutedWebhookTask(t, database, targetB.TenantID, targetB.Key, "ready", "", 8, now.UnixMilli(), 0, "temporary")
 	var wakeReceipts, wakeSequenceTotal int
 	if err := database.QueryRowContext(t.Context(), `SELECT COUNT(*),COALESCE(SUM(wake_sequence),0) FROM _integration_provider_wake_receipts WHERE inbox_id=(SELECT id FROM _integration_provider_inbox WHERE external_id=?)`, "message-1").Scan(&wakeReceipts, &wakeSequenceTotal); err != nil || wakeReceipts != 2 || wakeSequenceTotal != 14 {
 		t.Fatalf("wake receipts=%d sequence total=%d err=%v", wakeReceipts, wakeSequenceTotal, err)
@@ -119,14 +119,14 @@ func TestRoutedWebhookDeduplicatesRoutesAndCoalescesProviderTaskWake(t *testing.
 	if err != nil || !receipt.Duplicate || receipt.Routed != 0 {
 		t.Fatalf("duplicate receipt=%#v err=%v", receipt, err)
 	}
-	assertRoutedWebhookTask(t, database, targetA.WorkspaceID, targetA.Key, "processing", "worker-a", 6, now.UnixMilli(), 0, "")
-	assertRoutedWebhookTask(t, database, targetB.WorkspaceID, targetB.Key, "ready", "", 8, now.UnixMilli(), 0, "temporary")
+	assertRoutedWebhookTask(t, database, targetA.TenantID, targetA.Key, "processing", "worker-a", 6, now.UnixMilli(), 0, "")
+	assertRoutedWebhookTask(t, database, targetB.TenantID, targetB.Key, "ready", "", 8, now.UnixMilli(), 0, "temporary")
 	if err := database.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM _integration_provider_wake_receipts`).Scan(&wakeReceipts); err != nil || wakeReceipts != 2 {
 		t.Fatalf("duplicate Push changed wake receipt count=%d err=%v", wakeReceipts, err)
 	}
 
 	var routeKind, routeHash, payload string
-	if err = database.QueryRowContext(t.Context(), `SELECT route_kind,route_hash,payload_json FROM _integration_provider_inbox WHERE workspace_id=? AND external_id=?`, ingress.WorkspaceID, "message-1").Scan(&routeKind, &routeHash, &payload); err != nil {
+	if err = database.QueryRowContext(t.Context(), `SELECT route_kind,route_hash,payload_json FROM _integration_provider_inbox WHERE tenant_id=? AND external_id=?`, ingress.TenantID, "message-1").Scan(&routeKind, &routeHash, &payload); err != nil {
 		t.Fatal(err)
 	}
 	if routeKind != "multi" || len(routeHash) != 64 || strings.Contains(routeHash, "ada") || payload != `{"history_id":"842"}` {
@@ -137,7 +137,7 @@ func TestRoutedWebhookDeduplicatesRoutesAndCoalescesProviderTaskWake(t *testing.
 		t.Fatalf("routed event count=%d err=%v", eventCount, err)
 	}
 	var eventPayload string
-	if err = database.QueryRowContext(t.Context(), `SELECT payload_json FROM _integration_events WHERE workspace_id=? AND provider='google_workspace'`, targetA.WorkspaceID).Scan(&eventPayload); err != nil || !strings.Contains(eventPayload, `"connection_key":"gmail-a"`) || !strings.Contains(eventPayload, `"owner_user_id":"admin"`) {
+	if err = database.QueryRowContext(t.Context(), `SELECT payload_json FROM _integration_events WHERE tenant_id=? AND provider='google_workspace'`, targetA.TenantID).Scan(&eventPayload); err != nil || !strings.Contains(eventPayload, `"connection_key":"gmail-a"`) || !strings.Contains(eventPayload, `"owner_user_id":"admin"`) {
 		t.Fatalf("routed event payload=%q err=%v", eventPayload, err)
 	}
 
@@ -164,7 +164,7 @@ func TestRoutedGooglePushStoresVerifiedPublishTimeOnce(t *testing.T) {
 	}
 	now := time.Date(2026, 9, 27, 12, 30, 0, 0, time.UTC)
 	request := integrationsdk.WebhookRequest{
-		WorkspaceID: ingress.WorkspaceID, ConnectorKey: ingress.ConnectorKey, ConnectionKey: ingress.Key,
+		TenantID: ingress.TenantID, ConnectorKey: ingress.ConnectorKey, ConnectionKey: ingress.Key,
 		Headers: map[string][]string{
 			"Authorization": {"Bearer valid"}, "X-Message-ID": {"google-message-1"},
 			"X-Publish-Time": {now.Add(-6 * time.Minute).Format(time.RFC3339Nano)},
@@ -214,7 +214,7 @@ func TestGooglePushWakeSequenceCompletesOnlyTheSynchronizationThatObservedIt(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := management.UpsertConnection(t.Context(), "workspace-a", "gmail-a", "admin", integrationsdk.ConnectionInput{
+	target, err := management.UpsertConnection(t.Context(), "tenant-a", "gmail-a", "admin", integrationsdk.ConnectionInput{
 		ConnectorKey: "google_workspace", ProviderKey: "google", Name: "Gmail", Status: "active",
 	})
 	if err != nil {
@@ -229,7 +229,7 @@ func TestGooglePushWakeSequenceCompletesOnlyTheSynchronizationThatObservedIt(t *
 	now := time.Date(2026, 9, 27, 12, 30, 0, 0, time.UTC)
 	store := NewRoutedWebhookStore(database, dialect, delivery)
 	request := integrationsdk.WebhookRequest{
-		WorkspaceID: ingress.WorkspaceID, ConnectorKey: ingress.ConnectorKey, ConnectionKey: ingress.Key,
+		TenantID: ingress.TenantID, ConnectorKey: ingress.ConnectorKey, ConnectionKey: ingress.Key,
 		Headers: map[string][]string{
 			"Authorization": {"Bearer valid"}, "X-Message-ID": {"google-sync-1"},
 			"X-Publish-Time": {now.Add(-6 * time.Minute).Format(time.RFC3339Nano)},
@@ -242,10 +242,10 @@ func TestGooglePushWakeSequenceCompletesOnlyTheSynchronizationThatObservedIt(t *
 
 	worker := NewWorkerStore(database, dialect, delivery, nil, "worker")
 	var runID int64
-	if err := database.QueryRowContext(t.Context(), `SELECT id FROM _integration_provider_runs WHERE workspace_id=? AND connection_key=? AND run_kind=? AND run_key=?`, target.WorkspaceID, target.Key, providerRunKindState, "gmail_sync").Scan(&runID); err != nil {
+	if err := database.QueryRowContext(t.Context(), `SELECT id FROM _integration_provider_runs WHERE tenant_id=? AND connection_key=? AND run_kind=? AND run_key=?`, target.TenantID, target.Key, providerRunKindState, "gmail_sync").Scan(&runID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.ExecContext(t.Context(), `UPDATE _integration_provider_runs SET status='processing',lease_owner=?,lease_expires_at=?,fencing_token=1 WHERE workspace_id=? AND id=?`, worker.workerID, now.Add(time.Minute).UnixMilli(), target.WorkspaceID, runID); err != nil {
+	if _, err := database.ExecContext(t.Context(), `UPDATE _integration_provider_runs SET status='processing',lease_owner=?,lease_expires_at=?,fencing_token=1 WHERE tenant_id=? AND id=?`, worker.workerID, now.Add(time.Minute).UnixMilli(), target.TenantID, runID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -256,7 +256,7 @@ func TestGooglePushWakeSequenceCompletesOnlyTheSynchronizationThatObservedIt(t *
 		t.Fatalf("second Google Push receipt=%+v err=%v", receipt, err)
 	}
 	firstCandidate := providerTaskCandidate{
-		id: runID, workspaceID: target.WorkspaceID, connectorKey: target.ConnectorKey, providerKey: target.ProviderKey,
+		id: runID, tenantID: target.TenantID, connectorKey: target.ConnectorKey, providerKey: target.ProviderKey,
 		connectionKey: target.Key, taskKey: "gmail_sync", stateVersion: 1, payload: `{}`, fencingToken: 0, wakeSequence: 1,
 	}
 	if err := worker.commitProviderTaskResult(t.Context(), firstCandidate, connector.BackgroundResult{State: json.RawMessage(`{}`), NextDueAt: now.Add(time.Hour)}, now.Add(2*time.Minute)); err != nil {
@@ -271,7 +271,7 @@ func TestGooglePushWakeSequenceCompletesOnlyTheSynchronizationThatObservedIt(t *
 		t.Fatalf("first Google synchronization snapshot=%+v err=%v", snapshot, err)
 	}
 
-	if _, err := database.ExecContext(t.Context(), `UPDATE _integration_provider_runs SET status='processing',lease_owner=?,lease_expires_at=?,fencing_token=2 WHERE workspace_id=? AND id=?`, worker.workerID, now.Add(8*time.Minute).UnixMilli(), target.WorkspaceID, runID); err != nil {
+	if _, err := database.ExecContext(t.Context(), `UPDATE _integration_provider_runs SET status='processing',lease_owner=?,lease_expires_at=?,fencing_token=2 WHERE tenant_id=? AND id=?`, worker.workerID, now.Add(8*time.Minute).UnixMilli(), target.TenantID, runID); err != nil {
 		t.Fatal(err)
 	}
 	secondCandidate := firstCandidate
@@ -283,11 +283,11 @@ func TestGooglePushWakeSequenceCompletesOnlyTheSynchronizationThatObservedIt(t *
 	if err != nil || snapshot.GoogleSyncCompletedHour != 2 || snapshot.GoogleSyncTimedHour != 2 || snapshot.GoogleSyncDelayed5mHour != 2 || snapshot.GoogleSyncMaxEndToEndDelayMsHour != (8*time.Minute).Milliseconds() || snapshot.GoogleSyncPending != 0 {
 		t.Fatalf("final Google synchronization snapshot=%+v err=%v", snapshot, err)
 	}
-	if err := management.DeleteConnection(t.Context(), target.WorkspaceID, target.Key); err != nil {
+	if err := management.DeleteConnection(t.Context(), target.TenantID, target.Key); err != nil {
 		t.Fatal(err)
 	}
 	var receipts int
-	if err := database.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM _integration_provider_wake_receipts WHERE workspace_id=? AND connection_key=?`, target.WorkspaceID, target.Key).Scan(&receipts); err != nil || receipts != 0 {
+	if err := database.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM _integration_provider_wake_receipts WHERE tenant_id=? AND connection_key=?`, target.TenantID, target.Key).Scan(&receipts); err != nil || receipts != 0 {
 		t.Fatalf("deleted connection wake receipts=%d err=%v", receipts, err)
 	}
 }
@@ -317,9 +317,9 @@ func TestVerifiedGooglePushPublishedAtRejectsMissingOrInvalidEvidence(t *testing
 	}
 }
 
-func upsertRoutedWebhookConnection(t *testing.T, management *ManagementStore, workspaceID, key string) integrationsdk.Connection {
+func upsertRoutedWebhookConnection(t *testing.T, management *ManagementStore, tenantID, key string) integrationsdk.Connection {
 	t.Helper()
-	connection, err := management.UpsertConnection(t.Context(), workspaceID, key, "admin", integrationsdk.ConnectionInput{
+	connection, err := management.UpsertConnection(t.Context(), tenantID, key, "admin", integrationsdk.ConnectionInput{
 		ConnectorKey: "email", ProviderKey: "google_workspace", Name: key, Status: "active",
 	})
 	if err != nil {
@@ -328,15 +328,15 @@ func upsertRoutedWebhookConnection(t *testing.T, management *ManagementStore, wo
 	return connection
 }
 
-func assertRoutedWebhookTask(t *testing.T, database *sql.DB, workspaceID, connectionKey, wantStatus, wantLease string, wantWake, wantDue int64, wantAttempts int, wantError string) {
+func assertRoutedWebhookTask(t *testing.T, database *sql.DB, tenantID, connectionKey, wantStatus, wantLease string, wantWake, wantDue int64, wantAttempts int, wantError string) {
 	t.Helper()
 	var status, lease, lastError string
 	var wake, due int64
 	var attempts int
-	if err := database.QueryRowContext(t.Context(), `SELECT status,lease_owner,wake_sequence,due_at,attempt_count,last_error_code FROM _integration_provider_runs WHERE workspace_id=? AND connection_key=? AND run_kind=? AND run_key=?`, workspaceID, connectionKey, providerRunKindState, "gmail_sync").Scan(&status, &lease, &wake, &due, &attempts, &lastError); err != nil {
+	if err := database.QueryRowContext(t.Context(), `SELECT status,lease_owner,wake_sequence,due_at,attempt_count,last_error_code FROM _integration_provider_runs WHERE tenant_id=? AND connection_key=? AND run_kind=? AND run_key=?`, tenantID, connectionKey, providerRunKindState, "gmail_sync").Scan(&status, &lease, &wake, &due, &attempts, &lastError); err != nil {
 		t.Fatal(err)
 	}
 	if status != wantStatus || lease != wantLease || wake != wantWake || due != wantDue || attempts != wantAttempts || lastError != wantError {
-		t.Fatalf("task %s/%s status=%q lease=%q wake=%d due=%d attempts=%d error=%q", workspaceID, connectionKey, status, lease, wake, due, attempts, lastError)
+		t.Fatalf("task %s/%s status=%q lease=%q wake=%d due=%d attempts=%d error=%q", tenantID, connectionKey, status, lease, wake, due, attempts, lastError)
 	}
 }

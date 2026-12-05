@@ -14,8 +14,8 @@ import (
 	"github.com/domainry/domainry-orm/query"
 )
 
-func (s *ManagementStore) oauthApplication(ctx context.Context, workspace, key string) (integrationsdk.OAuthApplication, string, error) {
-	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_oauth_applications").Columns("application_json", "client_ciphertext").Where(query.And(query.Equal("workspace_id", workspace), query.Equal("application_key", key))).Limit(1).Build()
+func (s *ManagementStore) oauthApplication(ctx context.Context, tenant, key string) (integrationsdk.OAuthApplication, string, error) {
+	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_oauth_applications").Columns("application_json", "client_ciphertext").Where(query.And(query.Equal("tenant_id", tenant), query.Equal("application_key", key))).Limit(1).Build()
 	if err != nil {
 		return integrationsdk.OAuthApplication{}, "", err
 	}
@@ -29,15 +29,15 @@ func (s *ManagementStore) oauthApplication(ctx context.Context, workspace, key s
 	}
 	return value, ciphertext, nil
 }
-func (s *ManagementStore) ListOAuthApplications(ctx context.Context, workspace string) ([]integrationsdk.OAuthApplication, error) {
-	workspace = strings.TrimSpace(workspace)
-	if err := requireAllDataScope(ctx, workspace); err != nil {
+func (s *ManagementStore) ListOAuthApplications(ctx context.Context, tenant string) ([]integrationsdk.OAuthApplication, error) {
+	tenant = strings.TrimSpace(tenant)
+	if err := requireAllDataScope(ctx, tenant); err != nil {
 		return nil, err
 	}
-	return s.listOAuthApplications(ctx, workspace)
+	return s.listOAuthApplications(ctx, tenant)
 }
-func (s *ManagementStore) listOAuthApplications(ctx context.Context, workspace string) ([]integrationsdk.OAuthApplication, error) {
-	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_oauth_applications").Columns("application_json").Where(query.Equal("workspace_id", workspace)).OrderBy(query.Ascending("application_key")).Build()
+func (s *ManagementStore) listOAuthApplications(ctx context.Context, tenant string) ([]integrationsdk.OAuthApplication, error) {
+	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_oauth_applications").Columns("application_json").Where(query.Equal("tenant_id", tenant)).OrderBy(query.Ascending("application_key")).Build()
 	if err != nil {
 		return nil, err
 	}
@@ -60,19 +60,19 @@ func (s *ManagementStore) listOAuthApplications(ctx context.Context, workspace s
 	}
 	return values, rows.Err()
 }
-func (s *ManagementStore) UpsertOAuthApplication(ctx context.Context, workspace, key, actor string, input integrationsdk.OAuthApplicationInput) (integrationsdk.OAuthApplication, error) {
-	workspace, key, actor = strings.TrimSpace(workspace), strings.TrimSpace(key), strings.TrimSpace(actor)
-	if err := requireAllDataScope(ctx, workspace); err != nil {
+func (s *ManagementStore) UpsertOAuthApplication(ctx context.Context, tenant, key, actor string, input integrationsdk.OAuthApplicationInput) (integrationsdk.OAuthApplication, error) {
+	tenant, key, actor = strings.TrimSpace(tenant), strings.TrimSpace(key), strings.TrimSpace(actor)
+	if err := requireAllDataScope(ctx, tenant); err != nil {
 		return integrationsdk.OAuthApplication{}, err
 	}
-	if workspace == "" || key == "" || actor == "" || s.cipher == nil || s.delivery == nil {
+	if tenant == "" || key == "" || actor == "" || s.cipher == nil || s.delivery == nil {
 		return integrationsdk.OAuthApplication{}, fmt.Errorf("Integration OAuth application input is incomplete")
 	}
 	if s.transactions != nil {
 		var value integrationsdk.OAuthApplication
 		err := s.withTransaction(ctx, func(tx *ManagementStore) error {
 			var e error
-			value, e = tx.UpsertOAuthApplication(ctx, workspace, key, actor, input)
+			value, e = tx.UpsertOAuthApplication(ctx, tenant, key, actor, input)
 			return e
 		})
 		return value, err
@@ -85,7 +85,7 @@ func (s *ManagementStore) UpsertOAuthApplication(ctx context.Context, workspace,
 	if !ok {
 		return integrationsdk.OAuthApplication{}, fmt.Errorf("Integration provider does not support initial OAuth")
 	}
-	connection, err := normalizeProviderConnection(provider, connector.Connection{WorkspaceID: workspace, ConnectorKey: input.ConnectorKey, ProviderKey: input.ProviderKey, Config: input.ConnectionConfig}, false)
+	connection, err := normalizeProviderConnection(provider, connector.Connection{TenantID: tenant, ConnectorKey: input.ConnectorKey, ProviderKey: input.ProviderKey, Config: input.ConnectionConfig}, false)
 	if err != nil {
 		return integrationsdk.OAuthApplication{}, err
 	}
@@ -93,7 +93,7 @@ func (s *ManagementStore) UpsertOAuthApplication(ctx context.Context, workspace,
 	if _, err = authorizer.AuthorizationURL(connector.OAuthAuthorizationRequest{Connection: connection, ClientID: input.ClientID, RedirectURI: input.RedirectURI, Scopes: input.Scopes, State: strings.Repeat("s", 43), CodeChallenge: base64.RawURLEncoding.EncodeToString(sum[:])}); err != nil {
 		return integrationsdk.OAuthApplication{}, fmt.Errorf("Integration OAuth application protocol configuration is invalid")
 	}
-	where := query.And(query.Equal("workspace_id", workspace), query.Equal("application_key", key))
+	where := query.And(query.Equal("tenant_id", tenant), query.Equal("application_key", key))
 	lookup, args, err := query.NewSelectBuilder(s.dialect, "_integration_oauth_applications").Columns("updated_at", "client_ciphertext", "application_json").Where(where).Limit(1).Build()
 	if err != nil {
 		return integrationsdk.OAuthApplication{}, err
@@ -118,7 +118,7 @@ func (s *ManagementStore) UpsertOAuthApplication(ctx context.Context, workspace,
 		}
 	}
 	if input.ClientSecret != "" {
-		ciphertext, err = s.cipher.EncryptSecretMaterial(ctx, workspace, "oauth_application_"+key, input.ClientSecret)
+		ciphertext, err = s.cipher.EncryptSecretMaterial(ctx, tenant, "oauth_application_"+key, input.ClientSecret)
 		if err != nil {
 			return integrationsdk.OAuthApplication{}, fmt.Errorf("Integration OAuth application secret encryption failed")
 		}
@@ -130,11 +130,11 @@ func (s *ManagementStore) UpsertOAuthApplication(ctx context.Context, workspace,
 	if lookupErr == nil {
 		updatedAt = ownerRevisionAfter(revision)
 	}
-	value := integrationsdk.OAuthApplication{Key: key, WorkspaceID: workspace, ConnectorKey: input.ConnectorKey, ProviderKey: input.ProviderKey, Name: strings.TrimSpace(input.Name), ClientID: input.ClientID, RedirectURI: input.RedirectURI, Scopes: append([]string(nil), input.Scopes...), ConnectionConfig: connection.Config, Configured: true, Enabled: input.Enabled, UpdatedAt: updatedAt}
+	value := integrationsdk.OAuthApplication{Key: key, TenantID: tenant, ConnectorKey: input.ConnectorKey, ProviderKey: input.ProviderKey, Name: strings.TrimSpace(input.Name), ClientID: input.ClientID, RedirectURI: input.RedirectURI, Scopes: append([]string(nil), input.Scopes...), ConnectionConfig: connection.Config, Configured: true, Enabled: input.Enabled, UpdatedAt: updatedAt}
 	raw, _ := json.Marshal(value)
 	var statement string
 	if lookupErr == sql.ErrNoRows {
-		statement, args, err = query.NewInsertBuilder(s.dialect, "_integration_oauth_applications").Columns("workspace_id", "application_key", "application_json", "client_ciphertext", "updated_at").Values(workspace, key, string(raw), ciphertext, timestampMillis(value.UpdatedAt)).Build()
+		statement, args, err = query.NewInsertBuilder(s.dialect, "_integration_oauth_applications").Columns("tenant_id", "application_key", "application_json", "client_ciphertext", "updated_at").Values(tenant, key, string(raw), ciphertext, timestampMillis(value.UpdatedAt)).Build()
 	} else {
 		statement, args, err = query.NewUpdateBuilder(s.dialect, "_integration_oauth_applications").Set("application_json", string(raw)).Set("client_ciphertext", ciphertext).Set("updated_at", timestampMillis(value.UpdatedAt)).Where(query.And(where, query.Equal("updated_at", revisionMillis))).Build()
 	}
@@ -159,10 +159,10 @@ func (s *ManagementStore) ListOAuthAuthorizationOptions(ctx context.Context, sub
 		return nil, err
 	}
 	result := []integrationsdk.OAuthAuthorizationOption{}
-	if !subject.Access.Personal && !subject.Access.Workspace {
+	if !subject.Access.Personal && !subject.Access.Tenant {
 		return result, nil
 	}
-	values, err := s.listOAuthApplications(ctx, subject.WorkspaceID)
+	values, err := s.listOAuthApplications(ctx, subject.TenantID)
 	if err != nil {
 		return nil, err
 	}

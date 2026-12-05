@@ -27,37 +27,37 @@ func BenchmarkConnectionAccountListAmong100kForeignAccounts(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	connectionInsert, err := tx.PrepareContext(context.Background(), `INSERT INTO _integration_connections (id,connection_key,workspace_id,connector_key,provider_key,status,config_json,secret_refs_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+	connectionInsert, err := tx.PrepareContext(context.Background(), `INSERT INTO _integration_connections (id,connection_key,tenant_id,connector_key,provider_key,status,config_json,secret_refs_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		b.Fatal(err)
 	}
-	accountInsert, err := tx.PrepareContext(context.Background(), `INSERT INTO _integration_connection_accounts (id,workspace_id,connection_key,scope,owner_user_id,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)`)
+	accountInsert, err := tx.PrepareContext(context.Background(), `INSERT INTO _integration_connection_accounts (id,tenant_id,connection_key,scope,owner_user_id,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		b.Fatal(err)
 	}
-	runInsert, err := tx.PrepareContext(context.Background(), `INSERT INTO _integration_provider_runs (id,workspace_id,run_kind,run_key,connector_key,provider_key,connection_key,task_key,state_version,operation_key,contract_sha256,payload_json,status,last_error_code,attempt_count,due_at,lease_owner,lease_expires_at,fencing_token,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	runInsert, err := tx.PrepareContext(context.Background(), `INSERT INTO _integration_provider_runs (id,tenant_id,run_kind,run_key,connector_key,provider_key,connection_key,task_key,state_version,operation_key,contract_sha256,payload_json,status,last_error_code,attempt_count,due_at,lease_owner,lease_expires_at,fencing_token,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		b.Fatal(err)
 	}
 	for i := 0; i < 100_000; i++ {
 		key := fmt.Sprintf("foreign-%06d", i)
-		if _, err = connectionInsert.ExecContext(context.Background(), "connection-"+key, key, "workspace-a", "crm", "probe", "active", `{}`, `{}`, now, now); err != nil {
+		if _, err = connectionInsert.ExecContext(context.Background(), "connection-"+key, key, "tenant-a", "crm", "probe", "active", `{}`, `{}`, now, now); err != nil {
 			b.Fatal(err)
 		}
-		if _, err = accountInsert.ExecContext(context.Background(), "account-"+key, "workspace-a", key, "personal", "other-user-"+key, "admin", now, now); err != nil {
+		if _, err = accountInsert.ExecContext(context.Background(), "account-"+key, "tenant-a", key, "personal", "other-user-"+key, "admin", now, now); err != nil {
 			b.Fatal(err)
 		}
-		if _, err = runInsert.ExecContext(context.Background(), "run-"+key, "workspace-a", providerRunKindState, "poll", "crm", "probe", key, "poll", 1, "", "", `{}`, "ready", "", 0, now, "", int64(0), 0, now, now); err != nil {
+		if _, err = runInsert.ExecContext(context.Background(), "run-"+key, "tenant-a", providerRunKindState, "poll", "crm", "probe", key, "poll", 1, "", "", `{}`, "ready", "", 0, now, "", int64(0), 0, now, now); err != nil {
 			b.Fatal(err)
 		}
 	}
-	if _, err = runInsert.ExecContext(context.Background(), "run-personal-a", "workspace-a", providerRunKindState, "poll", "crm", "probe", "personal-a", "poll", 1, "", "", `{}`, "ready", "", 0, now, "", int64(0), 0, now, now); err != nil {
+	if _, err = runInsert.ExecContext(context.Background(), "run-personal-a", "tenant-a", providerRunKindState, "poll", "crm", "probe", "personal-a", "poll", 1, "", "", `{}`, "ready", "", 0, now, "", int64(0), 0, now, now); err != nil {
 		b.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
 		b.Fatal(err)
 	}
-	subject := integrationsdk.ConnectionAccountSubject{WorkspaceID: "workspace-a", UserID: "user-a", Access: integrationsdk.ConnectionAccountAccess{Personal: true}}
+	subject := integrationsdk.ConnectionAccountSubject{TenantID: "tenant-a", UserID: "user-a", Access: integrationsdk.ConnectionAccountAccess{Personal: true}}
 	statement, args, err := query.NewSelectBuilder(store.dialect, "_integration_connection_accounts").Alias("a").
 		Projections(connectionAccountProjection()...).Join(connectionAccountJoin()).Where(connectionAccountAccess(subject)).
 		OrderBy(query.AscendingExpression(query.QualifiedColumn("a", "connection_key"))).Build()
@@ -133,12 +133,12 @@ func BenchmarkConnectionAccountListAmong100kForeignAccounts(b *testing.B) {
 	if !availabilityIndexed {
 		b.Fatal("due-task existence check missed the status/due index")
 	}
-	for _, after := range []string{"", "workspace-a"} {
+	for _, after := range []string{"", "tenant-a"} {
 		predicate := dueProviderTaskPredicate(time.Now().UTC().Add(time.Second))
 		if after != "" {
-			predicate = query.And(predicate, query.GreaterThan("workspace_id", after))
+			predicate = query.And(predicate, query.GreaterThan("tenant_id", after))
 		}
-		statement, values, err := query.NewSelectBuilder(store.dialect, providerRunTable).Columns("workspace_id").Where(predicate).OrderBy(query.Ascending("workspace_id")).Limit(1).Build()
+		statement, values, err := query.NewSelectBuilder(store.dialect, providerRunTable).Columns("tenant_id").Where(predicate).OrderBy(query.Ascending("tenant_id")).Limit(1).Build()
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -153,19 +153,19 @@ func BenchmarkConnectionAccountListAmong100kForeignAccounts(b *testing.B) {
 			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
 				b.Fatal(err)
 			}
-			seekIndexed = seekIndexed || strings.Contains(detail, "idx_integration_provider_run_workspace_due")
+			seekIndexed = seekIndexed || strings.Contains(detail, "idx_integration_provider_run_tenant_due")
 		}
 		if err := rows.Err(); err != nil {
 			b.Fatal(err)
 		}
 		_ = rows.Close()
 		if !seekIndexed {
-			b.Fatalf("due workspace seek after %q missed its index", after)
+			b.Fatalf("due tenant seek after %q missed its index", after)
 		}
 	}
 	statement, values, err := query.NewSelectBuilder(store.dialect, providerRunTable).
-		Columns("id", "workspace_id", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "payload_json", "status", "attempt_count", "fencing_token", "wake_sequence", "due_at", "lease_expires_at").
-		Where(query.And(dueProviderTaskPredicate(time.Now().UTC().Add(time.Second)), query.Equal("workspace_id", "workspace-a"))).
+		Columns("id", "tenant_id", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "payload_json", "status", "attempt_count", "fencing_token", "wake_sequence", "due_at", "lease_expires_at").
+		Where(query.And(dueProviderTaskPredicate(time.Now().UTC().Add(time.Second)), query.Equal("tenant_id", "tenant-a"))).
 		OrderBy(query.Ascending("due_at"), query.Ascending("connection_key"), query.Ascending("task_key")).Limit(25).Build()
 	if err != nil {
 		b.Fatal(err)
@@ -181,9 +181,9 @@ func BenchmarkConnectionAccountListAmong100kForeignAccounts(b *testing.B) {
 		if err := planRows.Scan(&id, &parent, &unused, &detail); err != nil {
 			b.Fatal(err)
 		}
-		candidateIndexed = candidateIndexed || strings.Contains(detail, "idx_integration_provider_run_workspace_due")
+		candidateIndexed = candidateIndexed || strings.Contains(detail, "idx_integration_provider_run_tenant_due")
 		if strings.Contains(detail, "USE TEMP B-TREE FOR ORDER BY") {
-			b.Fatalf("due workspace candidates require a full sort: %s", detail)
+			b.Fatalf("due tenant candidates require a full sort: %s", detail)
 		}
 	}
 	if err := planRows.Err(); err != nil {
@@ -191,7 +191,7 @@ func BenchmarkConnectionAccountListAmong100kForeignAccounts(b *testing.B) {
 	}
 	_ = planRows.Close()
 	if !candidateIndexed {
-		b.Fatal("due workspace candidates missed their index")
+		b.Fatal("due tenant candidates missed their index")
 	}
 	b.Run("select_due_25", func(b *testing.B) {
 		b.ReportAllocs()
@@ -212,37 +212,37 @@ func BenchmarkConnectionAccountListAmong100kForeignAccounts(b *testing.B) {
 			}
 		}
 	})
-	if _, err := database.ExecContext(context.Background(), `INSERT INTO _integration_provider_runs (id,workspace_id,run_kind,run_key,connector_key,provider_key,connection_key,task_key,state_version,operation_key,contract_sha256,payload_json,status,last_error_code,attempt_count,due_at,lease_owner,lease_expires_at,fencing_token,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		"run-cold", "workspace-z", providerRunKindState, "poll", "crm", "probe", "cold", "poll", 1, "", "", `{}`, "ready", "", 0, now, "", int64(0), 0, now, now); err != nil {
+	if _, err := database.ExecContext(context.Background(), `INSERT INTO _integration_provider_runs (id,tenant_id,run_kind,run_key,connector_key,provider_key,connection_key,task_key,state_version,operation_key,contract_sha256,payload_json,status,last_error_code,attempt_count,due_at,lease_owner,lease_expires_at,fencing_token,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		"run-cold", "tenant-z", providerRunKindState, "poll", "crm", "probe", "cold", "poll", 1, "", "", `{}`, "ready", "", 0, now, "", int64(0), 0, now, now); err != nil {
 		b.Fatal(err)
 	}
 	b.Run("select_hot_and_cold", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			candidates, err := worker.listFairProviderTaskCandidates(context.Background(), time.Now().UTC().Add(time.Second), 2)
-			if err != nil || len(candidates) != 2 || candidates[0].workspaceID == candidates[1].workspaceID {
+			if err != nil || len(candidates) != 2 || candidates[0].tenantID == candidates[1].tenantID {
 				b.Fatalf("hot/cold candidates=%#v err=%v", candidates, err)
 			}
 		}
 	})
-	workspaceTx, err := database.BeginTx(context.Background(), nil)
+	tenantTx, err := database.BeginTx(context.Background(), nil)
 	if err != nil {
 		b.Fatal(err)
 	}
-	workspaceInsert, err := workspaceTx.PrepareContext(context.Background(), `INSERT INTO _integration_provider_runs (id,workspace_id,run_kind,run_key,connector_key,provider_key,connection_key,task_key,state_version,operation_key,contract_sha256,payload_json,status,last_error_code,attempt_count,due_at,lease_owner,lease_expires_at,fencing_token,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	tenantInsert, err := tenantTx.PrepareContext(context.Background(), `INSERT INTO _integration_provider_runs (id,tenant_id,run_kind,run_key,connector_key,provider_key,connection_key,task_key,state_version,operation_key,contract_sha256,payload_json,status,last_error_code,attempt_count,due_at,lease_owner,lease_expires_at,fencing_token,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		b.Fatal(err)
 	}
 	for i := 0; i < 1000; i++ {
-		workspaceID := fmt.Sprintf("workspace-%04d", i)
-		if _, err := workspaceInsert.ExecContext(context.Background(), "run-"+workspaceID, workspaceID, providerRunKindState, "poll", "crm", "probe", "connection", "poll", 1, "", "", `{}`, "ready", "", 0, now, "", int64(0), 0, now, now); err != nil {
+		tenantID := fmt.Sprintf("tenant-%04d", i)
+		if _, err := tenantInsert.ExecContext(context.Background(), "run-"+tenantID, tenantID, providerRunKindState, "poll", "crm", "probe", "connection", "poll", 1, "", "", `{}`, "ready", "", 0, now, "", int64(0), 0, now, now); err != nil {
 			b.Fatal(err)
 		}
 	}
-	if err := workspaceTx.Commit(); err != nil {
+	if err := tenantTx.Commit(); err != nil {
 		b.Fatal(err)
 	}
-	b.Run("select_across_1000_workspaces", func(b *testing.B) {
+	b.Run("select_across_1000_tenants", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			candidates, err := worker.listFairProviderTaskCandidates(context.Background(), time.Now().UTC().Add(time.Second), 25)
@@ -251,10 +251,10 @@ func BenchmarkConnectionAccountListAmong100kForeignAccounts(b *testing.B) {
 			}
 			seen := make(map[string]bool, len(candidates))
 			for _, candidate := range candidates {
-				if seen[candidate.workspaceID] {
-					b.Fatalf("duplicate workspace in distributed batch: %q", candidate.workspaceID)
+				if seen[candidate.tenantID] {
+					b.Fatalf("duplicate tenant in distributed batch: %q", candidate.tenantID)
 				}
-				seen[candidate.workspaceID] = true
+				seen[candidate.tenantID] = true
 			}
 		}
 	})

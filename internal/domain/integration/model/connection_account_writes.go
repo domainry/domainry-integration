@@ -24,7 +24,7 @@ func (o ConnectionAccountWriteOperation) Validate() error {
 // Source is frozen by the host when authorizing the exact action. It is not a
 // grant: the owner must check current ownership, state and OAuth scopes again.
 type ConnectionAccountWriteSource struct {
-	WorkspaceID      string `json:"workspace_id"`
+	TenantID         string `json:"tenant_id"`
 	ConnectionKey    string `json:"connection_key"`
 	ConnectorKey     string `json:"connector_key"`
 	ProviderKey      string `json:"provider_key"`
@@ -55,7 +55,7 @@ func (r ConnectionAccountWriteRequest) Validate() error {
 	if err := r.ExpectedSource.OperationContract().Validate(); err != nil {
 		return err
 	}
-	for _, value := range []string{r.ExpectedSource.WorkspaceID, r.ExpectedSource.ConnectionKey, r.ExpectedSource.ConnectorKey, r.ExpectedSource.ProviderKey, r.ExpectedSource.AccountUpdatedAt} {
+	for _, value := range []string{r.ExpectedSource.TenantID, r.ExpectedSource.ConnectionKey, r.ExpectedSource.ConnectorKey, r.ExpectedSource.ProviderKey, r.ExpectedSource.AccountUpdatedAt} {
 		if !boundedAccountWriteValue(value, 2048) {
 			return fmt.Errorf("Integration account write source is invalid")
 		}

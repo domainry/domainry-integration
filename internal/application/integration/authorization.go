@@ -20,14 +20,14 @@ func AuthorizeDataAccess(principal identitysdk.Principal, permissionKey string) 
 		return integrationmodel.AccessScope{}, fmt.Errorf("Integration permission key is invalid")
 	}
 	resource, action := permissionKey[:separator], permissionKey[separator+1:]
-	if !principal.Known || strings.TrimSpace(principal.WorkspaceID) == "" || strings.TrimSpace(principal.UserID) == "" || principal.AccessBundle == nil {
+	if !principal.Known || strings.TrimSpace(principal.TenantID) == "" || strings.TrimSpace(principal.UserID) == "" || principal.AccessBundle == nil {
 		return integrationmodel.AccessScope{}, fmt.Errorf("Integration access principal is unavailable")
 	}
 	bundle := principal.AccessBundle
 	if err := bundle.Validate(time.Now().UTC()); err != nil {
 		return integrationmodel.AccessScope{}, fmt.Errorf("Integration access bundle is invalid: %w", err)
 	}
-	if strings.TrimSpace(string(bundle.Subject.WorkspaceID)) != strings.TrimSpace(principal.WorkspaceID) || strings.TrimSpace(string(bundle.Subject.SubjectID)) != strings.TrimSpace(principal.UserID) {
+	if strings.TrimSpace(string(bundle.Subject.TenantID)) != strings.TrimSpace(principal.TenantID) || strings.TrimSpace(string(bundle.Subject.SubjectID)) != strings.TrimSpace(principal.UserID) {
 		return integrationmodel.AccessScope{}, fmt.Errorf("Integration access bundle subject does not match the principal")
 	}
 	functionAllowed := false
@@ -44,7 +44,7 @@ func AuthorizeDataAccess(principal identitysdk.Principal, permissionKey string) 
 		return integrationmodel.AccessScope{}, fmt.Errorf("Integration permission %q is not granted", permissionKey)
 	}
 	scope := integrationmodel.AccessScope{
-		WorkspaceID: strings.TrimSpace(principal.WorkspaceID), PermissionKey: permissionKey,
+		TenantID: strings.TrimSpace(principal.TenantID), PermissionKey: permissionKey,
 		ActorID: strings.TrimSpace(principal.UserID), ActorOrgID: strings.TrimSpace(bundle.Subject.OrgID),
 	}
 	matchedDataPolicy := false

@@ -3,12 +3,12 @@ module github.com/domainry/domainry-integration
 go 1.26.0
 
 require (
-	github.com/domainry/domainry-foundation v0.2.37
-	github.com/domainry/domainry-identity-sdk v0.1.46
-	github.com/domainry/domainry-integration-sdk v0.1.31
-	github.com/domainry/domainry-metadata-sdk v0.1.21
-	github.com/domainry/domainry-monitoring-sdk v0.2.3
-	github.com/domainry/domainry-orm v0.1.34
+	github.com/domainry/domainry-foundation v0.2.39
+	github.com/domainry/domainry-identity-sdk v0.1.50
+	github.com/domainry/domainry-integration-sdk v0.1.32
+	github.com/domainry/domainry-metadata-sdk v0.1.22
+	github.com/domainry/domainry-monitoring-sdk v0.2.9
+	github.com/domainry/domainry-orm v0.1.36
 	go.opentelemetry.io/otel v1.45.0
 	go.opentelemetry.io/otel/sdk v1.45.0
 	go.opentelemetry.io/otel/trace v1.45.0
@@ -39,8 +39,8 @@ require (
 )
 
 require (
-	github.com/domainry/domainry-connector-sdk v0.1.25
-	github.com/domainry/domainry-connectors v0.1.35
+	github.com/domainry/domainry-connector-sdk v0.1.27
+	github.com/domainry/domainry-connectors v0.1.37
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

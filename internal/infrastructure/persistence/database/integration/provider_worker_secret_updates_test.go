@@ -51,16 +51,16 @@ func TestBackgroundProviderPersistsRotationOnFailureAndHonorsRevocation(t *testi
 			provider := &refreshBackgroundProvider{}
 			delivery := NewDeliveryStore(db, dialect, deliveryTestProviders{provider}, resolver)
 			management := NewManagementStore(db, dialect, crypt, delivery)
-			if _, err := management.UpsertSecret(t.Context(), "workspace-a", "token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
+			if _, err := management.UpsertSecret(t.Context(), "tenant-a", "token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
 				t.Fatal(err)
 			}
 			refs := map[string]string{"token": "secret:token"}
-			if _, err := management.UpsertConnection(t.Context(), "workspace-a", "account", "user-a", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "refresh_background", Status: "active", SecretRefs: refs}); err != nil {
+			if _, err := management.UpsertConnection(t.Context(), "tenant-a", "account", "user-a", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "refresh_background", Status: "active", SecretRefs: refs}); err != nil {
 				t.Fatal(err)
 			}
 			if revoke {
 				provider.duringCall = func() {
-					if _, err := management.TransitionSecret(t.Context(), "workspace-a", "token", "revoke", "user-a"); err != nil {
+					if _, err := management.TransitionSecret(t.Context(), "tenant-a", "token", "revoke", "user-a"); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -74,12 +74,12 @@ func TestBackgroundProviderPersistsRotationOnFailureAndHonorsRevocation(t *testi
 				if !errors.Is(err, errProviderSecretChanged) {
 					t.Fatal("background revocation race was hidden", err)
 				}
-				secret, readErr := management.getSecret(t.Context(), "workspace-a", "token")
+				secret, readErr := management.getSecret(t.Context(), "tenant-a", "token")
 				if readErr != nil || secret.Status != "revoked" {
 					t.Fatal("background refresh reactivated credential", secret, readErr)
 				}
 			} else {
-				values, readErr := resolver.ResolveSecretReferences(t.Context(), "workspace-a", refs)
+				values, readErr := resolver.ResolveSecretReferences(t.Context(), "tenant-a", refs)
 				if readErr != nil || values["token"] != "rotated-token" {
 					t.Fatal("background refresh result was discarded", values, readErr)
 				}
@@ -124,15 +124,15 @@ func TestReconciliationPersistsRotationForFailedOutcomeAndProviderError(t *testi
 			provider := &refreshReconcileProvider{reconcileError: providerError}
 			delivery := NewDeliveryStore(db, dialect, deliveryTestProviders{provider}, resolver)
 			management := NewManagementStore(db, dialect, crypt, delivery)
-			if _, err := management.UpsertSecret(t.Context(), "workspace-a", "token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
+			if _, err := management.UpsertSecret(t.Context(), "tenant-a", "token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
 				t.Fatal(err)
 			}
 			refs := map[string]string{"token": "secret:token"}
-			if _, err := management.UpsertConnection(t.Context(), "workspace-a", "account", "user-a", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "refresh_reconcile", Status: "active", SecretRefs: refs}); err != nil {
+			if _, err := management.UpsertConnection(t.Context(), "tenant-a", "account", "user-a", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "refresh_reconcile", Status: "active", SecretRefs: refs}); err != nil {
 				t.Fatal(err)
 			}
 			operations := NewOperationsStore(db, dialect, delivery, nil, newTestDefinitionStore())
-			_, callErr := operations.Call(t.Context(), integrationmodel.ProviderCallRequest{RequestID: "uncertain-call", WorkspaceID: "workspace-a", ConnectorKey: "crm", ConnectionKey: "account", Operation: "create", Payload: json.RawMessage(`{}`), ActorID: "user-a"})
+			_, callErr := operations.Call(t.Context(), integrationmodel.ProviderCallRequest{RequestID: "uncertain-call", TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "account", Operation: "create", Payload: json.RawMessage(`{}`), ActorID: "user-a"})
 			if callErr == nil {
 				t.Fatal("initial uncertain call unexpectedly succeeded")
 			}
@@ -140,11 +140,11 @@ func TestReconciliationPersistsRotationForFailedOutcomeAndProviderError(t *testi
 			if err != nil || processed != 1 || provider.calls != 1 {
 				t.Fatal("reconciliation did not run", processed, provider.calls, err)
 			}
-			values, err := resolver.ResolveSecretReferences(t.Context(), "workspace-a", refs)
+			values, err := resolver.ResolveSecretReferences(t.Context(), "tenant-a", refs)
 			if err != nil || values["token"] != "rotated-token" {
 				t.Fatal("reconciliation refresh result was discarded", values, err)
 			}
-			invocations, err := operations.ListInvocations(t.Context(), integrationmodel.InvocationQuery{WorkspaceID: "workspace-a", Limit: 10})
+			invocations, err := operations.ListInvocations(t.Context(), integrationmodel.InvocationQuery{TenantID: "tenant-a", Limit: 10})
 			if err != nil || len(invocations) != 1 || invocations[0].Status != "failed" {
 				t.Fatal("reconciliation business outcome changed", invocations, err)
 			}

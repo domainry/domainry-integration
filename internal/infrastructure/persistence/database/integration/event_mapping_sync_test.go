@@ -11,7 +11,7 @@ import (
 func TestEventMappingReplacementUsesContentRevisionAndRetainsHistory(t *testing.T) {
 	definitions := newTestDefinitionStore()
 	initial := []integrationmodel.EventMappingRequirement{{
-		Key: "contact-change", WorkspaceID: "workspace-a", Provider: "probe", EventType: "contact.changed",
+		Key: "contact-change", TenantID: "tenant-a", Provider: "probe", EventType: "contact.changed",
 		TargetType: "action", ObjectKey: "contact", ActionKey: "sync",
 		ActionInput: map[string]string{"name": "contact.name"},
 		EventFields: []integrationmodel.EventFieldRequirement{{Path: "contact.name", Type: "text"}}, Enabled: true,
@@ -19,7 +19,7 @@ func TestEventMappingReplacementUsesContentRevisionAndRetainsHistory(t *testing.
 	if err := SynchronizeEventMappingDefinitions(t.Context(), definitions, initial); err != nil {
 		t.Fatal(err)
 	}
-	key := integrationEventMappingDefinitionKey("workspace-a", "contact-change")
+	key := integrationEventMappingDefinitionKey("tenant-a", "contact-change")
 	old, found, err := definitions.Get(t.Context(), metadatasdk.DefinitionOwnerIntegration, integrationEventMappingDefinitionKind, key)
 	if err != nil || !found || !strings.HasPrefix(old.SchemaVersion, integrationEventMappingSchemaVersion+"-") {
 		t.Fatalf("initial event mapping Definition=%#v found=%v err=%v", old, found, err)

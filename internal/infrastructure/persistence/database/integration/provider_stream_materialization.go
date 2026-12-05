@@ -47,7 +47,7 @@ func materializeProviderStreams(ctx context.Context, database sqlhost.DBTX, dial
 			desired[stream.Key] = stream
 		}
 	}
-	existing, err := listMaterializedProviderStreams(ctx, database, dialect, connection.WorkspaceID, connection.Key)
+	existing, err := listMaterializedProviderStreams(ctx, database, dialect, connection.TenantID, connection.Key)
 	if err != nil {
 		return err
 	}
@@ -55,7 +55,7 @@ func materializeProviderStreams(ctx context.Context, database sqlhost.DBTX, dial
 		if _, keep := desired[key]; keep {
 			continue
 		}
-		if err := cancelMaterializedProviderStream(ctx, database, dialect, subjectLifecycle, connection.WorkspaceID, connection.Key, value.id, now); err != nil {
+		if err := cancelMaterializedProviderStream(ctx, database, dialect, subjectLifecycle, connection.TenantID, connection.Key, value.id, now); err != nil {
 			return err
 		}
 	}
@@ -72,10 +72,10 @@ func materializeProviderStreams(ctx context.Context, database sqlhost.DBTX, dial
 	return nil
 }
 
-func listMaterializedProviderStreams(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, workspaceID, connectionKey string) (map[string]materializedProviderStream, error) {
+func listMaterializedProviderStreams(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, tenantID, connectionKey string) (map[string]materializedProviderStream, error) {
 	statement, args, err := query.NewSelectBuilder(dialect, providerRunTable).
 		Columns("id", "connector_key", "provider_key", "task_key", "state_version", "status").
-		Where(query.And(query.Equal("run_kind", providerRunKindStream), query.Equal("workspace_id", workspaceID), query.Equal("connection_key", connectionKey))).
+		Where(query.And(query.Equal("run_kind", providerRunKindStream), query.Equal("tenant_id", tenantID), query.Equal("connection_key", connectionKey))).
 		OrderBy(query.Ascending("task_key")).Build()
 	if err != nil {
 		return nil, err
@@ -98,15 +98,15 @@ func listMaterializedProviderStreams(ctx context.Context, database sqlhost.DBTX,
 
 func upsertMaterializedProviderStream(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, connection connector.Connection, stream connector.StreamDescriptor, current materializedProviderStream, now time.Time) error {
 	nowMillis := now.UTC().UnixMilli()
-	executionID := providerRunExecutionID(connection.WorkspaceID, providerRunKindStream, connection.Key, stream.Key)
+	executionID := providerRunExecutionID(connection.TenantID, providerRunKindStream, connection.Key, stream.Key)
 	traceContext, err := durableProviderTraceContext(ctx, executionID)
 	if err != nil {
 		return err
 	}
 	if current.id == 0 {
 		statement, args, err := query.NewInsertBuilder(dialect, providerRunTable).
-			Columns("workspace_id", "run_kind", "run_key", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "operation_key", "contract_sha256", "payload_json", "trace_execution_id", "trace_context", "trace_attempt", "progress_json", "status", "last_error_code", "attempt_count", "due_at", "lease_owner", "lease_expires_at", "fencing_token", "created_at", "updated_at").
-			Values(connection.WorkspaceID, providerRunKindStream, stream.Key, connection.ConnectorKey, connection.ProviderKey, connection.Key, stream.Key, stream.StateVersion, "", "", `{}`, executionID, traceContext, 0, `{}`, "ready", "", 0, nowMillis, "", int64(0), 0, nowMillis, nowMillis).Build()
+			Columns("tenant_id", "run_kind", "run_key", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "operation_key", "contract_sha256", "payload_json", "trace_execution_id", "trace_context", "trace_attempt", "progress_json", "status", "last_error_code", "attempt_count", "due_at", "lease_owner", "lease_expires_at", "fencing_token", "created_at", "updated_at").
+			Values(connection.TenantID, providerRunKindStream, stream.Key, connection.ConnectorKey, connection.ProviderKey, connection.Key, stream.Key, stream.StateVersion, "", "", `{}`, executionID, traceContext, 0, `{}`, "ready", "", 0, nowMillis, "", int64(0), 0, nowMillis, nowMillis).Build()
 		if err != nil {
 			return err
 		}
@@ -121,7 +121,7 @@ func upsertMaterializedProviderStream(ctx context.Context, database sqlhost.DBTX
 	if changedContract {
 		builder.Set("payload_json", `{}`).Set("progress_json", `{}`).Set("last_success_at", int64(0))
 	}
-	statement, args, err := builder.Where(query.And(subjectRowsWriteAllowed(subjectLifecycle, dialect, connection.WorkspaceID, providerRunTable, strconv.FormatInt(current.id, 10)), query.Equal("run_kind", providerRunKindStream), query.Equal("id", current.id))).Build()
+	statement, args, err := builder.Where(query.And(subjectRowsWriteAllowed(subjectLifecycle, dialect, connection.TenantID, providerRunTable, strconv.FormatInt(current.id, 10)), query.Equal("run_kind", providerRunKindStream), query.Equal("id", current.id))).Build()
 	if err != nil {
 		return err
 	}
@@ -135,11 +135,11 @@ func upsertMaterializedProviderStream(ctx context.Context, database sqlhost.DBTX
 	return nil
 }
 
-func cancelMaterializedProviderStream(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, workspaceID, connectionKey string, id int64, now time.Time) error {
+func cancelMaterializedProviderStream(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, tenantID, connectionKey string, id int64, now time.Time) error {
 	statement, args, err := query.NewUpdateBuilder(dialect, providerRunTable).
 		Set("status", "cancelled").Set("due_at", int64(0)).Set("lease_owner", "").Set("lease_expires_at", int64(0)).
 		SetExpression("fencing_token", query.Add(query.Column("fencing_token"), query.Value(1))).Set("updated_at", now.UTC().UnixMilli()).
-		Where(query.And(subjectRowsWriteAllowed(subjectLifecycle, dialect, workspaceID, providerRunTable, strconv.FormatInt(id, 10)), query.Equal("run_kind", providerRunKindStream), query.Equal("workspace_id", workspaceID), query.Equal("connection_key", connectionKey), query.Equal("id", id), query.NotEqual("status", "cancelled"))).Build()
+		Where(query.And(subjectRowsWriteAllowed(subjectLifecycle, dialect, tenantID, providerRunTable, strconv.FormatInt(id, 10)), query.Equal("run_kind", providerRunKindStream), query.Equal("tenant_id", tenantID), query.Equal("connection_key", connectionKey), query.Equal("id", id), query.NotEqual("status", "cancelled"))).Build()
 	if err != nil {
 		return err
 	}
@@ -150,8 +150,8 @@ func cancelMaterializedProviderStream(ctx context.Context, database sqlhost.DBTX
 // restartProviderStreamsReferencingSecret fences sessions in the same owner
 // transaction as secret mutation, so no checkpoint using stale material can
 // commit after the credential change becomes visible.
-func restartProviderStreamsReferencingSecret(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, workspaceID, secretKey string, now time.Time) ([]string, error) {
-	statement, args, err := query.NewSelectBuilder(dialect, "_integration_connections").Columns("connection_key", "secret_refs_json").Where(query.Equal("workspace_id", strings.TrimSpace(workspaceID))).Build()
+func restartProviderStreamsReferencingSecret(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, tenantID, secretKey string, now time.Time) ([]string, error) {
+	statement, args, err := query.NewSelectBuilder(dialect, "_integration_connections").Columns("connection_key", "secret_refs_json").Where(query.Equal("tenant_id", strings.TrimSpace(tenantID))).Build()
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +188,7 @@ func restartProviderStreamsReferencingSecret(ctx context.Context, database sqlho
 		update, values, err := query.NewUpdateBuilder(dialect, providerRunTable).
 			Set("status", "ready").Set("due_at", now.UTC().UnixMilli()).Set("last_error_code", "").Set("attempt_count", 0).
 			Set("lease_owner", "").Set("lease_expires_at", int64(0)).SetExpression("fencing_token", query.Add(query.Column("fencing_token"), query.Value(1))).Set("updated_at", now.UTC().UnixMilli()).
-			Where(query.And(subjectRowsWriteAllowed(subjectLifecycle, dialect, workspaceID, providerRunTable, ""), query.Equal("workspace_id", workspaceID), query.Equal("connection_key", connectionKey), query.Equal("run_kind", providerRunKindStream), query.NotEqual("status", "cancelled"))).Build()
+			Where(query.And(subjectRowsWriteAllowed(subjectLifecycle, dialect, tenantID, providerRunTable, ""), query.Equal("tenant_id", tenantID), query.Equal("connection_key", connectionKey), query.Equal("run_kind", providerRunKindStream), query.NotEqual("status", "cancelled"))).Build()
 		if err != nil {
 			return nil, err
 		}

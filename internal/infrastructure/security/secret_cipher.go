@@ -15,7 +15,7 @@ import (
 type SecretCipher struct{ aead cipher.AEAD }
 
 // NewSecretCipher requires a deployment-owned AES-256 key. Ciphertexts bind to
-// both workspace and material key and remain readable after a process restart.
+// both tenant and material key and remain readable after a process restart.
 func NewSecretCipher(masterKey []byte) (*SecretCipher, error) {
 	if len(masterKey) != 32 {
 		return nil, errors.New("Integration master key must contain 32 bytes")
@@ -31,18 +31,18 @@ func NewSecretCipher(masterKey []byte) (*SecretCipher, error) {
 	return &SecretCipher{aead: aead}, nil
 }
 
-func secretAAD(workspace, key string) ([]byte, error) {
-	if workspace == "" || key == "" {
+func secretAAD(tenant, key string) ([]byte, error) {
+	if tenant == "" || key == "" {
 		return nil, errors.New("Integration secret identity is required")
 	}
-	return json.Marshal([]string{"integration.secret.v1", workspace, key})
+	return json.Marshal([]string{"integration.secret.v1", tenant, key})
 }
 
-func (s *SecretCipher) EncryptSecretMaterial(ctx context.Context, workspace, key, plaintext string) (string, error) {
+func (s *SecretCipher) EncryptSecretMaterial(ctx context.Context, tenant, key, plaintext string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	aad, err := secretAAD(workspace, key)
+	aad, err := secretAAD(tenant, key)
 	if err != nil {
 		return "", err
 	}
@@ -54,11 +54,11 @@ func (s *SecretCipher) EncryptSecretMaterial(ctx context.Context, workspace, key
 	return "v1." + base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-func (s *SecretCipher) DecryptSecretMaterial(ctx context.Context, workspace, key, ciphertext string) (string, error) {
+func (s *SecretCipher) DecryptSecretMaterial(ctx context.Context, tenant, key, ciphertext string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	aad, err := secretAAD(workspace, key)
+	aad, err := secretAAD(tenant, key)
 	if err != nil {
 		return "", err
 	}

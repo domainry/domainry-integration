@@ -161,28 +161,28 @@ func (b deliveryBinding) Query(ctx context.Context, id string) (integrationsdk.D
 
 type webPushBinding struct{ *Binding }
 
-func (b webPushBinding) Readiness(ctx context.Context, workspace string) (integrationsdk.WebPushReadiness, error) {
-	v, err := b.service.WebPushReadiness(ctx, workspace)
+func (b webPushBinding) Readiness(ctx context.Context, tenant string) (integrationsdk.WebPushReadiness, error) {
+	v, err := b.service.WebPushReadiness(ctx, tenant)
 	return convert[integrationsdk.WebPushReadiness](v, err)
 }
-func (b webPushBinding) List(ctx context.Context, workspace, user string) ([]integrationsdk.WebPushSubscription, error) {
-	v, err := b.service.ListWebPush(ctx, workspace, user)
+func (b webPushBinding) List(ctx context.Context, tenant, user string) ([]integrationsdk.WebPushSubscription, error) {
+	v, err := b.service.ListWebPush(ctx, tenant, user)
 	return convert[[]integrationsdk.WebPushSubscription](v, err)
 }
-func (b webPushBinding) Upsert(ctx context.Context, workspace, user, id string, input integrationsdk.WebPushSubscriptionInput) (integrationsdk.WebPushSubscription, error) {
+func (b webPushBinding) Upsert(ctx context.Context, tenant, user, id string, input integrationsdk.WebPushSubscriptionInput) (integrationsdk.WebPushSubscription, error) {
 	v, err := convert[integrationmodel.WebPushSubscriptionInput](input, nil)
 	if err != nil {
 		return integrationsdk.WebPushSubscription{}, err
 	}
-	result, err := b.service.UpsertWebPush(ctx, workspace, user, id, v)
+	result, err := b.service.UpsertWebPush(ctx, tenant, user, id, v)
 	return convert[integrationsdk.WebPushSubscription](result, err)
 }
-func (b webPushBinding) Revoke(ctx context.Context, workspace, user, id string) (integrationsdk.WebPushSubscription, error) {
-	v, err := b.service.RevokeWebPush(ctx, workspace, user, id)
+func (b webPushBinding) Revoke(ctx context.Context, tenant, user, id string) (integrationsdk.WebPushSubscription, error) {
+	v, err := b.service.RevokeWebPush(ctx, tenant, user, id)
 	return convert[integrationsdk.WebPushSubscription](v, err)
 }
-func (b webPushBinding) CleanupExpired(ctx context.Context, workspace string) (int, error) {
-	return b.service.CleanupExpiredWebPush(ctx, workspace)
+func (b webPushBinding) CleanupExpired(ctx context.Context, tenant string) (int, error) {
+	return b.service.CleanupExpiredWebPush(ctx, tenant)
 }
 
 type operationsBinding struct{ *Binding }
@@ -203,8 +203,8 @@ func (b operationsBinding) ListInvocations(ctx context.Context, query integratio
 	result, err := b.service.ListInvocations(ctx, v)
 	return convert[[]integrationsdk.Invocation](result, err)
 }
-func (b operationsBinding) GetInvocation(ctx context.Context, workspaceID, id string) (integrationsdk.Invocation, error) {
-	result, err := b.service.GetInvocation(ctx, workspaceID, id)
+func (b operationsBinding) GetInvocation(ctx context.Context, tenantID, id string) (integrationsdk.Invocation, error) {
+	result, err := b.service.GetInvocation(ctx, tenantID, id)
 	return convert[integrationsdk.Invocation](result, err)
 }
 func (b operationsBinding) AcceptWebhook(ctx context.Context, request integrationsdk.WebhookRequest) (integrationsdk.WebhookReceipt, error) {
@@ -223,12 +223,12 @@ func (b operationsBinding) ListEvents(ctx context.Context, query integrationsdk.
 	result, err := b.service.ListEvents(ctx, v)
 	return convert[[]integrationsdk.Event](result, err)
 }
-func (b operationsBinding) GetEvent(ctx context.Context, workspaceID, id string) (integrationsdk.Event, error) {
-	result, err := b.service.GetEvent(ctx, workspaceID, id)
+func (b operationsBinding) GetEvent(ctx context.Context, tenantID, id string) (integrationsdk.Event, error) {
+	result, err := b.service.GetEvent(ctx, tenantID, id)
 	return convert[integrationsdk.Event](result, err)
 }
-func (b operationsBinding) ReplayEvent(ctx context.Context, workspaceID, id string) (integrationsdk.Event, error) {
-	result, err := b.service.ReplayEvent(ctx, workspaceID, id)
+func (b operationsBinding) ReplayEvent(ctx context.Context, tenantID, id string) (integrationsdk.Event, error) {
+	result, err := b.service.ReplayEvent(ctx, tenantID, id)
 	return convert[integrationsdk.Event](result, err)
 }
 

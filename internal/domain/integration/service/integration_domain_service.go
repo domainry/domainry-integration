@@ -57,20 +57,20 @@ func (s *Service) Query(ctx context.Context, messageID string) (integrationmodel
 	}
 	return s.delivery.Query(ctx, messageID)
 }
-func (s *Service) WebPushReadiness(ctx context.Context, workspaceID string) (integrationmodel.WebPushReadiness, error) {
-	return s.webPush.Readiness(ctx, workspaceID)
+func (s *Service) WebPushReadiness(ctx context.Context, tenantID string) (integrationmodel.WebPushReadiness, error) {
+	return s.webPush.Readiness(ctx, tenantID)
 }
-func (s *Service) ListWebPush(ctx context.Context, workspaceID, userID string) ([]integrationmodel.WebPushSubscription, error) {
-	return s.webPush.List(ctx, workspaceID, userID)
+func (s *Service) ListWebPush(ctx context.Context, tenantID, userID string) ([]integrationmodel.WebPushSubscription, error) {
+	return s.webPush.List(ctx, tenantID, userID)
 }
-func (s *Service) UpsertWebPush(ctx context.Context, workspaceID, userID, id string, input integrationmodel.WebPushSubscriptionInput) (integrationmodel.WebPushSubscription, error) {
-	return s.webPush.Upsert(ctx, workspaceID, userID, id, input)
+func (s *Service) UpsertWebPush(ctx context.Context, tenantID, userID, id string, input integrationmodel.WebPushSubscriptionInput) (integrationmodel.WebPushSubscription, error) {
+	return s.webPush.Upsert(ctx, tenantID, userID, id, input)
 }
-func (s *Service) RevokeWebPush(ctx context.Context, workspaceID, userID, id string) (integrationmodel.WebPushSubscription, error) {
-	return s.webPush.Revoke(ctx, workspaceID, userID, id)
+func (s *Service) RevokeWebPush(ctx context.Context, tenantID, userID, id string) (integrationmodel.WebPushSubscription, error) {
+	return s.webPush.Revoke(ctx, tenantID, userID, id)
 }
-func (s *Service) CleanupExpiredWebPush(ctx context.Context, workspaceID string) (int, error) {
-	return s.webPush.CleanupExpired(ctx, workspaceID)
+func (s *Service) CleanupExpiredWebPush(ctx context.Context, tenantID string) (int, error) {
+	return s.webPush.CleanupExpired(ctx, tenantID)
 }
 
 func (s *Service) Call(ctx context.Context, value integrationmodel.ProviderCallRequest) (integrationmodel.ProviderCallResult, error) {
@@ -80,7 +80,7 @@ func (s *Service) Call(ctx context.Context, value integrationmodel.ProviderCallR
 	if err := value.Source.Validate(); err != nil {
 		return integrationmodel.ProviderCallResult{}, err
 	}
-	if strings.TrimSpace(value.RequestID) == "" || strings.TrimSpace(value.WorkspaceID) == "" || strings.TrimSpace(value.ConnectorKey) == "" || strings.TrimSpace(value.Operation) == "" || !json.Valid(value.Payload) {
+	if strings.TrimSpace(value.RequestID) == "" || strings.TrimSpace(value.TenantID) == "" || strings.TrimSpace(value.ConnectorKey) == "" || strings.TrimSpace(value.Operation) == "" || !json.Valid(value.Payload) {
 		return integrationmodel.ProviderCallResult{}, fmt.Errorf("Integration provider call is invalid")
 	}
 	if value.PersistenceMode != "" && value.PersistenceMode != integrationmodel.ProviderCallPersistenceStandard && value.PersistenceMode != integrationmodel.ProviderCallPersistenceSensitive {
@@ -100,14 +100,14 @@ func (s *Service) ListInvocations(ctx context.Context, query integrationmodel.In
 	}
 	return s.operations.ListInvocations(ctx, query)
 }
-func (s *Service) GetInvocation(ctx context.Context, workspaceID, id string) (integrationmodel.Invocation, error) {
+func (s *Service) GetInvocation(ctx context.Context, tenantID, id string) (integrationmodel.Invocation, error) {
 	if s.operations == nil {
 		return integrationmodel.Invocation{}, fmt.Errorf("Integration Operations port is unavailable")
 	}
-	return s.operations.GetInvocation(ctx, workspaceID, id)
+	return s.operations.GetInvocation(ctx, tenantID, id)
 }
 func (s *Service) AcceptWebhook(ctx context.Context, request integrationmodel.WebhookRequest) (integrationmodel.WebhookReceipt, error) {
-	if s.operations == nil || strings.TrimSpace(request.WorkspaceID) == "" || strings.TrimSpace(request.ConnectorKey) == "" || strings.TrimSpace(request.ConnectionKey) == "" || request.ReceivedAt.IsZero() {
+	if s.operations == nil || strings.TrimSpace(request.TenantID) == "" || strings.TrimSpace(request.ConnectorKey) == "" || strings.TrimSpace(request.ConnectionKey) == "" || request.ReceivedAt.IsZero() {
 		return integrationmodel.WebhookReceipt{}, fmt.Errorf("Integration webhook request is invalid")
 	}
 	return s.operations.AcceptWebhook(ctx, request)
@@ -118,21 +118,21 @@ func (s *Service) ListEvents(ctx context.Context, query integrationmodel.EventQu
 	}
 	return s.operations.ListEvents(ctx, query)
 }
-func (s *Service) GetEvent(ctx context.Context, workspaceID, id string) (integrationmodel.Event, error) {
+func (s *Service) GetEvent(ctx context.Context, tenantID, id string) (integrationmodel.Event, error) {
 	if s.operations == nil {
 		return integrationmodel.Event{}, fmt.Errorf("Integration Operations port is unavailable")
 	}
-	return s.operations.GetEvent(ctx, workspaceID, id)
+	return s.operations.GetEvent(ctx, tenantID, id)
 }
-func (s *Service) ReplayEvent(ctx context.Context, workspaceID, id string) (integrationmodel.Event, error) {
+func (s *Service) ReplayEvent(ctx context.Context, tenantID, id string) (integrationmodel.Event, error) {
 	if s.operations == nil {
 		return integrationmodel.Event{}, fmt.Errorf("Integration Operations port is unavailable")
 	}
-	return s.operations.ReplayEvent(ctx, workspaceID, id)
+	return s.operations.ReplayEvent(ctx, tenantID, id)
 }
 
 func validateRequirement(v integrationmodel.ConnectionRequirement) error {
-	for name, value := range map[string]string{"key": v.Key, "workspace_id": v.WorkspaceID, "connector_key": v.ConnectorKey, "provider_key": v.ProviderKey} {
+	for name, value := range map[string]string{"key": v.Key, "tenant_id": v.TenantID, "connector_key": v.ConnectorKey, "provider_key": v.ProviderKey} {
 		if strings.TrimSpace(value) == "" {
 			return fmt.Errorf("Integration connection requirement %s is required", name)
 		}
@@ -143,7 +143,7 @@ func validateRequirement(v integrationmodel.ConnectionRequirement) error {
 	return nil
 }
 func validateDelivery(v integrationmodel.DeliveryRequest) error {
-	for name, value := range map[string]string{"message_id": v.MessageID, "deduplication_key": v.DeduplicationKey, "workspace_id": v.WorkspaceID, "connector_key": v.ConnectorKey, "operation": v.Operation} {
+	for name, value := range map[string]string{"message_id": v.MessageID, "deduplication_key": v.DeduplicationKey, "tenant_id": v.TenantID, "connector_key": v.ConnectorKey, "operation": v.Operation} {
 		if strings.TrimSpace(value) == "" {
 			return fmt.Errorf("Integration delivery %s is required", name)
 		}

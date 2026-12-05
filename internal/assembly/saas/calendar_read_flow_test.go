@@ -172,7 +172,7 @@ func TestCalendarReadOAuthHTTPModuleSaaSAndRestart(t *testing.T) {
 					adapter := binding.(modulehttp.Provider).HTTPAdapters()[0]
 					product = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						user := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-						p := saasAccountPrincipal("workspace-a", user, false)
+						p := saasAccountPrincipal("tenant-a", user, false)
 						if allowRead.Load() {
 							for _, action := range []string{"read_access", "read"} {
 								p.AccessBundle.FunctionGrants = append(p.AccessBundle.FunctionGrants, identity.FunctionGrant{Resource: "integration.connection_accounts", Action: identity.Action(action), Effect: identity.EffectAllow})
@@ -203,11 +203,11 @@ func TestCalendarReadOAuthHTTPModuleSaaSAndRestart(t *testing.T) {
 				if vendor == "microsoft" {
 					config = map[string]any{"token_url": upstream.URL + "/token", "graph_base_url": upstream.URL + "/v1.0", "tenant_id": "tenant"}
 				}
-				_, err := binding.(sdk.OAuthApplicationsBinding).OAuthApplications().UpsertOAuthApplication(t.Context(), "workspace-a", "calendar", "admin", sdk.OAuthApplicationInput{ConnectorKey: connectorKey, ProviderKey: providerKey, Name: "Calendar", ClientID: "client", ClientSecret: "private-client-secret", RedirectURI: "https://product.example.test/callback", Scopes: []string{scope, limitedScope}, ConnectionConfig: config, Enabled: true})
+				_, err := binding.(sdk.OAuthApplicationsBinding).OAuthApplications().UpsertOAuthApplication(t.Context(), "tenant-a", "calendar", "admin", sdk.OAuthApplicationInput{ConnectorKey: connectorKey, ProviderKey: providerKey, Name: "Calendar", ClientID: "client", ClientSecret: "private-client-secret", RedirectURI: "https://product.example.test/callback", Scopes: []string{scope, limitedScope}, ConnectionConfig: config, Enabled: true})
 				if err != nil {
 					t.Fatal(err)
 				}
-				subject := sdk.ConnectionAccountSubject{WorkspaceID: "workspace-a", UserID: "user-a", Access: sdk.ConnectionAccountAccess{Personal: true}}
+				subject := sdk.ConnectionAccountSubject{TenantID: "tenant-a", UserID: "user-a", Access: sdk.ConnectionAccountAccess{Personal: true}}
 				oauth := binding.(sdk.OAuthAuthorizationsBinding).OAuthAuthorizations()
 				session, err := oauth.StartOAuthAuthorization(t.Context(), subject, sdk.OAuthAuthorizationInput{ApplicationKey: "calendar", Scope: sdk.ConnectionAccountScopePersonal, Scopes: []string{scope}})
 				if err != nil {
@@ -339,7 +339,7 @@ func TestCalendarReadOAuthHTTPModuleSaaSAndRestart(t *testing.T) {
 					t.Fatal("limited grant lost availability")
 				}
 				account = primaryAccount
-				invocations, err := binding.(sdk.OperationsBinding).Operations().ListInvocations(t.Context(), sdk.InvocationQuery{WorkspaceID: "workspace-a"})
+				invocations, err := binding.(sdk.OperationsBinding).Operations().ListInvocations(t.Context(), sdk.InvocationQuery{TenantID: "tenant-a"})
 				if err != nil {
 					t.Fatal(err)
 				}

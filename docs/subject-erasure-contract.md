@@ -3,7 +3,7 @@
 `SubjectLifecycleBinding` exposes privileged preview, export inventory,
 prepare and erase ports. Product/browser management adapters never register
 them. SaaS routes require the service token and Runtime identity header; the
-owner establishes Foundation workspace only after that authentication.
+owner establishes Foundation tenant only after that authentication.
 
 Runtime supplies the account ID, request ID, published record references,
 source event IDs and frozen publication message IDs. Lifecycle represents the
@@ -41,7 +41,7 @@ host explicitly binds shared Lifecycle persistence after installing its schema.
 
 Tests use public local and remote SDK ports, actual owner migrations and disk
 SQLite with encrypted materials. They prove injected delete rollback, stable
-retries, legal-hold and active-effect refusal, immutable plans, peer/workspace
+retries, legal-hold and active-effect refusal, immutable plans, peer/tenant
 isolation, verified webhook attribution and later ingress/rebinding refusal.
 The CRM verifier/provider is a deterministic protocol fixture, not vendor I/O.
 

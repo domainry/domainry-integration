@@ -33,7 +33,7 @@ Do not build a custom Provider when a released contract already fits. Do not use
 | --- | --- | --- | --- |
 | Call a private ERP that is absent from the released catalog | Project-owned Provider implementing the closest stable Connector contract, or a new contract when no semantic match exists | Declare typed read/write Operations, bounded configuration and secret fields, construct with Runtime transport, and register through `ProviderSet` | Embedding the ERP base URL and API token in a Business Handler |
 | Add one vendor-specific lookup to an existing Connector category | Custom Provider Operation with a distinct stable key and read-only reliability contract | Model typed input/output, natural idempotency, timeout and error classification while reusing the public Connector SDK | Claiming an undeclared official Operation exists or returning untyped provider JSON |
-| Use a released Provider with different Workspace credentials | A governed Integration connection, not a custom Provider | Select the released Provider and configure an authorized connection through Integration-owned surfaces | Forking Provider code just to store another credential |
+| Use a released Provider with different Tenant credentials | A governed Integration connection, not a custom Provider | Select the released Provider and configure an authorized connection through Integration-owned surfaces | Forking Provider code just to store another credential |
 | Compiler cannot yet bind the chosen Operation to a Handler | Typed compiler extension | Add the connection/operation schema, semantic checks, lowering, generated capability and client, then prove an authorized call and a denied call | Calling the generic Connector gateway, direct HTTP, or abandoning the required integration |
 
 ## Example
@@ -42,7 +42,7 @@ A private ERP exposes `lookup_customer` and `create_invoice`. The source contrac
 
 ## Permissions and scope
 
-Provider registration grants no product permission. Connection administrators govern configuration and secret references; Runtime supplies only the authorized connection and principal for a declared Operation. The Provider must not access unrelated Workspace data or credentials.
+Provider registration grants no product permission. Connection administrators govern configuration and secret references; Runtime supplies only the authorized connection and principal for a declared Operation. The Provider must not access unrelated Tenant data or credentials.
 
 ## Boundaries
 

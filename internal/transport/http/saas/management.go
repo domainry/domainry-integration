@@ -39,7 +39,7 @@ func (h *handler) registerManagement() {
 }
 
 func accountSubject(r *http.Request) integrationsdk.ConnectionAccountSubject {
-	return integrationsdk.ConnectionAccountSubject{WorkspaceID: workspace(r), UserID: r.URL.Query().Get("user_id"), Access: integrationsdk.ConnectionAccountAccess{Personal: r.URL.Query().Get("allow_personal") == "true", Workspace: r.URL.Query().Get("allow_workspace") == "true"}}
+	return integrationsdk.ConnectionAccountSubject{TenantID: tenant(r), UserID: r.URL.Query().Get("user_id"), Access: integrationsdk.ConnectionAccountAccess{Personal: r.URL.Query().Get("allow_personal") == "true", Tenant: r.URL.Query().Get("allow_tenant") == "true"}}
 }
 
 func (h *handler) listConnectionAccounts(w http.ResponseWriter, r *http.Request) {
@@ -86,19 +86,19 @@ func (h *handler) registerConnectionAccount(w http.ResponseWriter, r *http.Reque
 	if !decode(w, r, &input) {
 		return
 	}
-	v, e := h.accountAdmin.RegisterConnectionAccount(r.Context(), workspace(r), r.PathValue("key"), actor(r), input)
+	v, e := h.accountAdmin.RegisterConnectionAccount(r.Context(), tenant(r), r.PathValue("key"), actor(r), input)
 	respond(w, v, e)
 }
 
-func workspace(r *http.Request) string { return r.URL.Query().Get("workspace_id") }
-func actor(r *http.Request) string     { return r.URL.Query().Get("actor_id") }
+func tenant(r *http.Request) string { return r.URL.Query().Get("tenant_id") }
+func actor(r *http.Request) string  { return r.URL.Query().Get("actor_id") }
 
 func (h *handler) listConnections(w http.ResponseWriter, r *http.Request) {
-	v, e := h.management.ListConnections(r.Context(), workspace(r))
+	v, e := h.management.ListConnections(r.Context(), tenant(r))
 	respond(w, map[string]any{"items": v}, e)
 }
 func (h *handler) getConnection(w http.ResponseWriter, r *http.Request) {
-	v, e := h.management.GetConnection(r.Context(), workspace(r), r.PathValue("key"))
+	v, e := h.management.GetConnection(r.Context(), tenant(r), r.PathValue("key"))
 	respond(w, v, e)
 }
 func (h *handler) upsertConnection(w http.ResponseWriter, r *http.Request) {
@@ -106,11 +106,11 @@ func (h *handler) upsertConnection(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	v, e := h.management.UpsertConnection(r.Context(), workspace(r), r.PathValue("key"), actor(r), input)
+	v, e := h.management.UpsertConnection(r.Context(), tenant(r), r.PathValue("key"), actor(r), input)
 	respond(w, v, e)
 }
 func (h *handler) deleteConnection(w http.ResponseWriter, r *http.Request) {
-	if e := h.management.DeleteConnection(r.Context(), workspace(r), r.PathValue("key")); e != nil {
+	if e := h.management.DeleteConnection(r.Context(), tenant(r), r.PathValue("key")); e != nil {
 		writeError(w, e)
 		return
 	}
@@ -123,7 +123,7 @@ func (h *handler) setConnectionStatus(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	v, e := h.management.SetConnectionStatus(r.Context(), workspace(r), r.PathValue("key"), input.Status, actor(r))
+	v, e := h.management.SetConnectionStatus(r.Context(), tenant(r), r.PathValue("key"), input.Status, actor(r))
 	respond(w, v, e)
 }
 func (h *handler) testConnection(w http.ResponseWriter, r *http.Request) {
@@ -131,11 +131,11 @@ func (h *handler) testConnection(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	v, e := h.management.TestConnection(r.Context(), workspace(r), r.PathValue("key"), input)
+	v, e := h.management.TestConnection(r.Context(), tenant(r), r.PathValue("key"), input)
 	respond(w, v, e)
 }
 func (h *handler) listSecrets(w http.ResponseWriter, r *http.Request) {
-	v, e := h.management.ListSecrets(r.Context(), workspace(r))
+	v, e := h.management.ListSecrets(r.Context(), tenant(r))
 	respond(w, map[string]any{"items": v}, e)
 }
 func (h *handler) upsertSecret(w http.ResponseWriter, r *http.Request) {
@@ -143,7 +143,7 @@ func (h *handler) upsertSecret(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	v, e := h.management.UpsertSecret(r.Context(), workspace(r), r.PathValue("key"), actor(r), input)
+	v, e := h.management.UpsertSecret(r.Context(), tenant(r), r.PathValue("key"), actor(r), input)
 	respond(w, v, e)
 }
 func (h *handler) transitionSecret(w http.ResponseWriter, r *http.Request) {
@@ -153,11 +153,11 @@ func (h *handler) transitionSecret(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	v, e := h.management.TransitionSecret(r.Context(), workspace(r), r.PathValue("key"), input.Transition, actor(r))
+	v, e := h.management.TransitionSecret(r.Context(), tenant(r), r.PathValue("key"), input.Transition, actor(r))
 	respond(w, v, e)
 }
 func (h *handler) listAPIKeys(w http.ResponseWriter, r *http.Request) {
-	v, e := h.management.ListAPIKeys(r.Context(), workspace(r))
+	v, e := h.management.ListAPIKeys(r.Context(), tenant(r))
 	respond(w, map[string]any{"items": v}, e)
 }
 func (h *handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
@@ -165,19 +165,19 @@ func (h *handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	v, e := h.management.CreateAPIKey(r.Context(), workspace(r), actor(r), input)
+	v, e := h.management.CreateAPIKey(r.Context(), tenant(r), actor(r), input)
 	respond(w, v, e)
 }
 func (h *handler) disableAPIKey(w http.ResponseWriter, r *http.Request) {
-	v, e := h.management.DisableAPIKey(r.Context(), workspace(r), r.PathValue("key"), actor(r))
+	v, e := h.management.DisableAPIKey(r.Context(), tenant(r), r.PathValue("key"), actor(r))
 	respond(w, v, e)
 }
 func (h *handler) rotateAPIKey(w http.ResponseWriter, r *http.Request) {
-	v, e := h.management.RotateAPIKey(r.Context(), workspace(r), r.PathValue("key"), actor(r))
+	v, e := h.management.RotateAPIKey(r.Context(), tenant(r), r.PathValue("key"), actor(r))
 	respond(w, v, e)
 }
 func (h *handler) listExternalIdentities(w http.ResponseWriter, r *http.Request) {
-	v, e := h.management.ListExternalIdentities(r.Context(), workspace(r))
+	v, e := h.management.ListExternalIdentities(r.Context(), tenant(r))
 	respond(w, map[string]any{"items": v}, e)
 }
 func (h *handler) upsertExternalIdentity(w http.ResponseWriter, r *http.Request) {
@@ -185,19 +185,19 @@ func (h *handler) upsertExternalIdentity(w http.ResponseWriter, r *http.Request)
 	if !decode(w, r, &input) {
 		return
 	}
-	v, e := h.management.UpsertExternalIdentity(r.Context(), workspace(r), r.PathValue("key"), actor(r), input)
+	v, e := h.management.UpsertExternalIdentity(r.Context(), tenant(r), r.PathValue("key"), actor(r), input)
 	respond(w, v, e)
 }
 func (h *handler) disableExternalIdentity(w http.ResponseWriter, r *http.Request) {
-	v, e := h.management.DisableExternalIdentity(r.Context(), workspace(r), r.PathValue("key"), actor(r))
+	v, e := h.management.DisableExternalIdentity(r.Context(), tenant(r), r.PathValue("key"), actor(r))
 	respond(w, v, e)
 }
 func (h *handler) resolveExternalIdentity(w http.ResponseWriter, r *http.Request) {
-	v, e := h.management.ResolveExternalIdentity(r.Context(), workspace(r), r.URL.Query().Get("provider"), r.URL.Query().Get("external_subject"))
+	v, e := h.management.ResolveExternalIdentity(r.Context(), tenant(r), r.URL.Query().Get("provider"), r.URL.Query().Get("external_subject"))
 	respond(w, v, e)
 }
 func (h *handler) listWebhookSubscriptions(w http.ResponseWriter, r *http.Request) {
-	v, e := h.management.ListWebhookSubscriptions(r.Context(), workspace(r))
+	v, e := h.management.ListWebhookSubscriptions(r.Context(), tenant(r))
 	respond(w, map[string]any{"items": v}, e)
 }
 func (h *handler) upsertWebhookSubscription(w http.ResponseWriter, r *http.Request) {
@@ -205,17 +205,17 @@ func (h *handler) upsertWebhookSubscription(w http.ResponseWriter, r *http.Reque
 	if !decode(w, r, &input) {
 		return
 	}
-	v, e := h.management.UpsertWebhookSubscription(r.Context(), workspace(r), r.PathValue("key"), actor(r), input)
+	v, e := h.management.UpsertWebhookSubscription(r.Context(), tenant(r), r.PathValue("key"), actor(r), input)
 	respond(w, v, e)
 }
 func (h *handler) deleteWebhookSubscription(w http.ResponseWriter, r *http.Request) {
-	if e := h.management.DeleteWebhookSubscription(r.Context(), workspace(r), r.PathValue("key")); e != nil {
+	if e := h.management.DeleteWebhookSubscription(r.Context(), tenant(r), r.PathValue("key")); e != nil {
 		writeError(w, e)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 func (h *handler) disableWebhookSubscription(w http.ResponseWriter, r *http.Request) {
-	v, e := h.management.DisableWebhookSubscription(r.Context(), workspace(r), r.PathValue("key"), actor(r))
+	v, e := h.management.DisableWebhookSubscription(r.Context(), tenant(r), r.PathValue("key"), actor(r))
 	respond(w, v, e)
 }

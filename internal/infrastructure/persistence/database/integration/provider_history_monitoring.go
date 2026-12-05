@@ -59,7 +59,7 @@ func recordProviderHistoryObservations(ctx context.Context, database sqlhost.DBT
 func hasCoveringGooglePushReceipt(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, candidate providerTaskCandidate) (bool, error) {
 	statement, args, err := query.NewSelectBuilder(dialect, providerWakeReceiptTable).
 		Columns("id").Where(query.And(
-		query.Equal("workspace_id", candidate.workspaceID), query.Equal("connection_key", candidate.connectionKey), query.Equal("task_key", candidate.taskKey),
+		query.Equal("tenant_id", candidate.tenantID), query.Equal("connection_key", candidate.connectionKey), query.Equal("task_key", candidate.taskKey),
 		query.Equal("connector_key", "google_workspace"), query.Equal("provider_key", "google"), query.Equal("status", "pending"),
 		query.LessThanOrEqual("wake_sequence", candidate.wakeSequence),
 	)).Limit(1).Build()

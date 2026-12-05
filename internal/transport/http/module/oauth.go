@@ -32,18 +32,18 @@ func (h *handler) listOAuthApplications(w http.ResponseWriter, r *http.Request) 
 	if !h.oauthReady(w) {
 		return
 	}
-	workspace, _, ok := managementPrincipal(w, r)
+	tenant, _, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	value, err := h.oauthApplications.ListOAuthApplications(r.Context(), workspace)
+	value, err := h.oauthApplications.ListOAuthApplications(r.Context(), tenant)
 	oauthResponse(w, map[string]any{"applications": value}, err)
 }
 func (h *handler) upsertOAuthApplication(w http.ResponseWriter, r *http.Request) {
 	if !h.oauthReady(w) {
 		return
 	}
-	workspace, actor, ok := managementPrincipal(w, r)
+	tenant, actor, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
@@ -51,7 +51,7 @@ func (h *handler) upsertOAuthApplication(w http.ResponseWriter, r *http.Request)
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	value, err := h.oauthApplications.UpsertOAuthApplication(r.Context(), workspace, r.PathValue("applicationKey"), actor, input)
+	value, err := h.oauthApplications.UpsertOAuthApplication(r.Context(), tenant, r.PathValue("applicationKey"), actor, input)
 	oauthResponse(w, value, err)
 }
 func (h *handler) oauthOptions(w http.ResponseWriter, r *http.Request) {

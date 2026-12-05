@@ -28,7 +28,7 @@ func (s *SubjectLifecycleService) validate(ctx context.Context, r model.SubjectE
 	if err := r.Validate(erase); err != nil {
 		return err
 	}
-	if s.store == nil || requestcontext.WorkspaceID(ctx) != r.WorkspaceID {
+	if s.store == nil || requestcontext.TenantID(ctx) != r.TenantID {
 		return fmt.Errorf("Integration subject lifecycle scope mismatch")
 	}
 	binder, ok := s.store.(repository.SubjectLifecyclePersistenceBinder)

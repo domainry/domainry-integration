@@ -13,7 +13,7 @@ const (
 
 type Invocation struct {
 	InvocationID        string         `json:"invocation_id"`
-	WorkspaceID         string         `json:"workspace_id,omitempty"`
+	TenantID            string         `json:"tenant_id,omitempty"`
 	ConnectorKey        string         `json:"connector_key"`
 	ProviderKey         string         `json:"provider_key,omitempty"`
 	ConnectionKey       string         `json:"connection_key,omitempty"`
@@ -33,7 +33,7 @@ type Invocation struct {
 }
 
 type InvocationQuery struct {
-	WorkspaceID   string `json:"workspace_id"`
+	TenantID      string `json:"tenant_id"`
 	ConnectorKey  string `json:"connector_key,omitempty"`
 	ConnectionKey string `json:"connection_key,omitempty"`
 	Operation     string `json:"operation,omitempty"`
@@ -48,7 +48,7 @@ type ProviderCallRequest struct {
 	// JSON callers cannot supply or override this pre-I/O consistency guard.
 	ReadExpectation    *ProviderReadExpectation `json:"-"`
 	RequestID          string                   `json:"request_id"`
-	WorkspaceID        string                   `json:"workspace_id"`
+	TenantID           string                   `json:"tenant_id"`
 	ConnectorKey       string                   `json:"connector_key"`
 	ConnectionKey      string                   `json:"connection_key,omitempty"`
 	Operation          string                   `json:"operation"`
@@ -92,7 +92,7 @@ type ProviderCallResult struct {
 
 type Event struct {
 	EventID       string                   `json:"event_id"`
-	WorkspaceID   string                   `json:"workspace_id,omitempty"`
+	TenantID      string                   `json:"tenant_id,omitempty"`
 	ConnectorKey  string                   `json:"connector_key,omitempty"`
 	ConnectionKey string                   `json:"connection_key,omitempty"`
 	Provider      string                   `json:"provider"`
@@ -110,15 +110,15 @@ type Event struct {
 }
 
 type EventQuery struct {
-	WorkspaceID string `json:"workspace_id"`
-	Provider    string `json:"provider,omitempty"`
-	EventType   string `json:"event_type,omitempty"`
-	Status      string `json:"status,omitempty"`
-	Limit       int    `json:"limit,omitempty"`
+	TenantID  string `json:"tenant_id"`
+	Provider  string `json:"provider,omitempty"`
+	EventType string `json:"event_type,omitempty"`
+	Status    string `json:"status,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
 }
 
 type WebhookRequest struct {
-	WorkspaceID   string              `json:"workspace_id"`
+	TenantID      string              `json:"tenant_id"`
 	ConnectorKey  string              `json:"connector_key"`
 	ConnectionKey string              `json:"connection_key"`
 	Headers       map[string][]string `json:"headers,omitempty"`
@@ -145,7 +145,7 @@ type RuntimeExecutionReceipt struct {
 
 type EventMappingRequirement struct {
 	Key               string                             `json:"key"`
-	WorkspaceID       string                             `json:"workspace_id"`
+	TenantID          string                             `json:"tenant_id"`
 	Provider          string                             `json:"provider"`
 	ConnectionKey     string                             `json:"connection_key,omitempty"`
 	EventType         string                             `json:"event_type,omitempty"`

@@ -9,7 +9,7 @@ import (
 )
 
 func (s *OperationsStore) guardInboundSubject(ctx context.Context, request model.WebhookRequest, provider string, verified connector.VerifiedWebhook) error {
-	event := model.Event{WorkspaceID: request.WorkspaceID, Provider: provider, EventType: verified.EventType, Payload: verified.Payload}
+	event := model.Event{TenantID: request.TenantID, Provider: provider, EventType: verified.EventType, Payload: verified.Payload}
 	mapping, found, err := s.eventMapping(ctx, event)
 	if err != nil {
 		return err
@@ -25,7 +25,7 @@ func (s *OperationsStore) guardInboundSubject(ctx context.Context, request model
 	if subject != "" {
 		refs = append(refs, subjectFenceReference{"external", subjectProvider, oauthHash(subject)})
 	}
-	return guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, request.WorkspaceID, refs...)
+	return guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, request.TenantID, refs...)
 }
 func verifiedInboundPayload(raw json.RawMessage, external *connector.WebhookExternalIdentity) (json.RawMessage, error) {
 	if external == nil || strings.TrimSpace(external.Subject) == "" {

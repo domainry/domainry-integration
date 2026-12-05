@@ -9,7 +9,7 @@ import (
 // of one exact Action Permission. It deliberately contains no role-wide
 // defaults and no persistence implementation details.
 type AccessScope struct {
-	WorkspaceID    string
+	TenantID       string
 	PermissionKey  string
 	ActorID        string
 	ActorOrgID     string
@@ -22,7 +22,7 @@ type AccessScope struct {
 }
 
 func (scope AccessScope) Valid() bool {
-	if strings.TrimSpace(scope.WorkspaceID) == "" || strings.TrimSpace(scope.PermissionKey) == "" || strings.TrimSpace(scope.ActorID) == "" {
+	if strings.TrimSpace(scope.TenantID) == "" || strings.TrimSpace(scope.PermissionKey) == "" || strings.TrimSpace(scope.ActorID) == "" {
 		return false
 	}
 	return scope.Unrestricted || len(scope.AllowedUserIDs) != 0 || len(scope.AllowedOrgIDs) != 0
@@ -45,11 +45,11 @@ func AccessScopeFromContext(ctx context.Context) (AccessScope, bool) {
 // ConnectionAccountAccess projects the exact action's canonical data scope.
 // Account ownership has no organization inheritance. Unsupported organization
 // denials fail closed; creator evidence never determines account access.
-func (scope AccessScope) ConnectionAccountAccess() (personal, workspace bool) {
+func (scope AccessScope) ConnectionAccountAccess() (personal, tenant bool) {
 	if !scope.Valid() || scope.DeniedAll || len(scope.DeniedOrgIDs) != 0 {
 		return false, false
 	}
-	personal, workspace = scope.Unrestricted, scope.Unrestricted
+	personal, tenant = scope.Unrestricted, scope.Unrestricted
 	for _, id := range scope.AllowedUserIDs {
 		personal = personal || id == scope.ActorID
 	}

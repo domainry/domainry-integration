@@ -152,7 +152,7 @@ func TestFactoryAssemblesDeploymentNeutralModuleBinding(t *testing.T) {
 	if len(routes) != 53 {
 		t.Fatalf("Integration product routes=%d", len(routes))
 	}
-	for _, required := range []string{"GET /integration/connectors", "PUT /integration/connections/{connectionKey}", "GET /integration/connection-accounts", "GET /integration/web-push/readiness", "POST /integration/routed-webhooks/{workspaceID}/{connectorKey}/{connectionKey}"} {
+	for _, required := range []string{"GET /integration/connectors", "PUT /integration/connections/{connectionKey}", "GET /integration/connection-accounts", "GET /integration/web-push/readiness", "POST /integration/routed-webhooks/{tenantID}/{connectorKey}/{connectionKey}"} {
 		found := false
 		for _, route := range routes {
 			if route.Pattern() == required {
@@ -167,14 +167,14 @@ func TestFactoryAssemblesDeploymentNeutralModuleBinding(t *testing.T) {
 	if values, err := binding.Catalog().ListConnectorDefinitions(t.Context()); err != nil || len(values) < 50 {
 		t.Fatalf("built-in catalog count=%d err=%v", len(values), err)
 	}
-	if err := binding.Requirements().SynchronizeConnections(t.Context(), []integrationsdk.ConnectionRequirement{{Key: "primary", WorkspaceID: "workspace-a", ConnectorKey: "crm", ProviderKey: "probe", Config: []byte(`{}`)}}); err != nil {
+	if err := binding.Requirements().SynchronizeConnections(t.Context(), []integrationsdk.ConnectionRequirement{{Key: "primary", TenantID: "tenant-a", ConnectorKey: "crm", ProviderKey: "probe", Config: []byte(`{}`)}}); err != nil {
 		t.Fatal(err)
 	}
 	management, ok := binding.(integrationsdk.ManagementBinding)
 	if !ok || management.Management() == nil {
 		t.Fatal("binding does not expose Integration-owned Management port")
 	}
-	connection, err := management.Management().GetConnection(t.Context(), "workspace-a", "primary")
+	connection, err := management.Management().GetConnection(t.Context(), "tenant-a", "primary")
 	if err != nil || connection.ConnectorKey != "crm" {
 		t.Fatalf("connection=%#v err=%v", connection, err)
 	}
@@ -182,15 +182,15 @@ func TestFactoryAssemblesDeploymentNeutralModuleBinding(t *testing.T) {
 	if !ok || accountAdmin.ConnectionAccountAdministration() == nil {
 		t.Fatal("binding does not expose Integration connection account administration")
 	}
-	account, err := accountAdmin.ConnectionAccountAdministration().RegisterConnectionAccount(t.Context(), "workspace-a", "primary", "admin", integrationsdk.ConnectionAccountRegistration{Scope: integrationsdk.ConnectionAccountScopeWorkspace})
-	if err != nil || account.Scope != integrationsdk.ConnectionAccountScopeWorkspace {
+	account, err := accountAdmin.ConnectionAccountAdministration().RegisterConnectionAccount(t.Context(), "tenant-a", "primary", "admin", integrationsdk.ConnectionAccountRegistration{Scope: integrationsdk.ConnectionAccountScopeTenant})
+	if err != nil || account.Scope != integrationsdk.ConnectionAccountScopeTenant {
 		t.Fatalf("account=%#v err=%v", account, err)
 	}
 	accounts, ok := binding.(integrationsdk.ConnectionAccountsBinding)
 	if !ok || accounts.ConnectionAccounts() == nil {
 		t.Fatal("binding does not expose Integration current-user connection accounts")
 	}
-	listed, err := accounts.ConnectionAccounts().ListConnectionAccounts(t.Context(), integrationsdk.ConnectionAccountSubject{WorkspaceID: "workspace-a", UserID: "user-a", Access: integrationsdk.ConnectionAccountAccess{Personal: true, Workspace: true}})
+	listed, err := accounts.ConnectionAccounts().ListConnectionAccounts(t.Context(), integrationsdk.ConnectionAccountSubject{TenantID: "tenant-a", UserID: "user-a", Access: integrationsdk.ConnectionAccountAccess{Personal: true, Tenant: true}})
 	if err != nil || len(listed) != 1 || listed[0].Key != "primary" {
 		t.Fatalf("listed accounts=%#v err=%v", listed, err)
 	}
@@ -198,17 +198,17 @@ func TestFactoryAssemblesDeploymentNeutralModuleBinding(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPut, "/integration/connections/primary", bytes.NewReader(payload))
 	bundle := &identitysdk.AccessBundle{
 		ContractVersion: identitysdk.CurrentPolicyBundleVersion, AuthorizationRevision: "revision-1", ExpiresAt: time.Now().UTC().Add(time.Hour),
-		Subject:        identitysdk.Subject{WorkspaceID: "workspace-a", SubjectID: "admin"},
+		Subject:        identitysdk.Subject{TenantID: "tenant-a", SubjectID: "admin"},
 		FunctionGrants: []identitysdk.FunctionGrant{{Resource: "integration.connections", Action: "upsert", Effect: identitysdk.EffectAllow}},
 		DataPolicies:   []identitysdk.DataPolicy{{Key: integrationsdk.ActionIntegrationConnectionsUpsert, Resource: "integration.connections", Action: "upsert", Effect: identitysdk.EffectAllow, DataScopes: []identitysdk.DataScope{identitysdk.DataScopeAll}}},
 	}
-	request = request.WithContext(identitysdk.WithRequestIdentity(request.Context(), identitysdk.RequestIdentity{Principal: identitysdk.Principal{Known: true, WorkspaceID: "workspace-a", UserID: "admin", AccessBundle: bundle}}))
+	request = request.WithContext(identitysdk.WithRequestIdentity(request.Context(), identitysdk.RequestIdentity{Principal: identitysdk.Principal{Known: true, TenantID: "tenant-a", UserID: "admin", AccessBundle: bundle}}))
 	response := httptest.NewRecorder()
 	provider.HTTPAdapters()[0].Handler().ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("management adapter status=%d body=%s", response.Code, response.Body.String())
 	}
-	connection, err = management.Management().GetConnection(t.Context(), "workspace-a", "primary")
+	connection, err = management.Management().GetConnection(t.Context(), "tenant-a", "primary")
 	if err != nil || connection.Name != "Updated" {
 		t.Fatalf("updated connection=%#v err=%v", connection, err)
 	}
@@ -216,7 +216,7 @@ func TestFactoryAssemblesDeploymentNeutralModuleBinding(t *testing.T) {
 	if !ok {
 		t.Fatal("binding does not expose Integration-owned Web Push port")
 	}
-	readiness, err := webPush.WebPushSubscriptions().Readiness(t.Context(), "workspace-a")
+	readiness, err := webPush.WebPushSubscriptions().Readiness(t.Context(), "tenant-a")
 	if err != nil || readiness.Status != "unconfigured" {
 		t.Fatalf("readiness=%#v err=%v", readiness, err)
 	}

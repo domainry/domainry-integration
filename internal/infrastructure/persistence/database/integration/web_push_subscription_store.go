@@ -45,12 +45,12 @@ func (s *WebPushSubscriptionStore) withTransaction(ctx context.Context, operatio
 	return tx.Commit()
 }
 
-func (s *WebPushSubscriptionStore) Readiness(ctx context.Context, workspaceID string) (integrationmodel.WebPushReadiness, error) {
-	workspaceID = strings.TrimSpace(workspaceID)
-	if workspaceID == "" {
-		return integrationmodel.WebPushReadiness{}, fmt.Errorf("Integration Web Push workspace is required")
+func (s *WebPushSubscriptionStore) Readiness(ctx context.Context, tenantID string) (integrationmodel.WebPushReadiness, error) {
+	tenantID = strings.TrimSpace(tenantID)
+	if tenantID == "" {
+		return integrationmodel.WebPushReadiness{}, fmt.Errorf("Integration Web Push tenant is required")
 	}
-	where, err := scopedWhere(ctx, workspaceID, "", "", query.Equal("connector_key", "notification"), query.Equal("provider_key", "web_push"))
+	where, err := scopedWhere(ctx, tenantID, "", "", query.Equal("connector_key", "notification"), query.Equal("provider_key", "web_push"))
 	if err != nil {
 		return integrationmodel.WebPushReadiness{}, err
 	}
@@ -86,7 +86,7 @@ func (s *WebPushSubscriptionStore) Readiness(ctx context.Context, workspaceID st
 		result.Reason = "private_key_unbound"
 		return result, nil
 	}
-	secretQuery, secretArgs, err := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns("status").Where(query.And(query.Equal("workspace_id", workspaceID), query.Equal("credential_type", "secret"), query.Equal("secret_key", secretKey))).Limit(1).Build()
+	secretQuery, secretArgs, err := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns("status").Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("credential_type", "secret"), query.Equal("secret_key", secretKey))).Limit(1).Build()
 	if err != nil {
 		return integrationmodel.WebPushReadiness{}, fmt.Errorf("build Integration Web Push secret readiness: %w", err)
 	}
@@ -105,17 +105,17 @@ func (s *WebPushSubscriptionStore) Readiness(ctx context.Context, workspaceID st
 	return result, nil
 }
 
-func (s *WebPushSubscriptionStore) List(ctx context.Context, workspaceID, userID string) ([]integrationmodel.WebPushSubscription, error) {
+func (s *WebPushSubscriptionStore) List(ctx context.Context, tenantID, userID string) ([]integrationmodel.WebPushSubscription, error) {
 	additional := []query.Predicate{}
 	if _, scoped := integrationmodel.AccessScopeFromContext(ctx); !scoped {
 		additional = append(additional, query.Equal("user_id", strings.TrimSpace(userID)))
 	}
-	where, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "user_id", "", additional...)
+	where, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "user_id", "", additional...)
 	if err != nil {
 		return nil, err
 	}
 	queryValue, args, err := query.NewSelectBuilder(s.dialect, "_integration_web_push_subscriptions").
-		Columns("subscription_id", "workspace_id", "user_id", "endpoint_hash", "status", "expires_at", "created_at", "updated_at", "revoked_at").
+		Columns("subscription_id", "tenant_id", "user_id", "endpoint_hash", "status", "expires_at", "created_at", "updated_at", "revoked_at").
 		Where(where).OrderBy(query.Descending("created_at")).Build()
 	if err != nil {
 		return nil, fmt.Errorf("build Web Push subscription list: %w", err)
@@ -129,7 +129,7 @@ func (s *WebPushSubscriptionStore) List(ctx context.Context, workspaceID, userID
 	for rows.Next() {
 		var value integrationmodel.WebPushSubscription
 		var expiresAt, createdAt, updatedAt, revokedAt int64
-		if err := rows.Scan(&value.SubscriptionID, &value.WorkspaceID, &value.UserID, &value.EndpointHash, &value.Status, &expiresAt, &createdAt, &updatedAt, &revokedAt); err != nil {
+		if err := rows.Scan(&value.SubscriptionID, &value.TenantID, &value.UserID, &value.EndpointHash, &value.Status, &expiresAt, &createdAt, &updatedAt, &revokedAt); err != nil {
 			return nil, err
 		}
 		value.ExpiresAt, value.CreatedAt, value.UpdatedAt, value.RevokedAt = timestampString(expiresAt), timestampString(createdAt), timestampString(updatedAt), timestampString(revokedAt)
@@ -138,17 +138,17 @@ func (s *WebPushSubscriptionStore) List(ctx context.Context, workspaceID, userID
 	return values, rows.Err()
 }
 
-func (s *WebPushSubscriptionStore) Upsert(ctx context.Context, workspaceID, userID, id string, input integrationmodel.WebPushSubscriptionInput) (integrationmodel.WebPushSubscription, error) {
+func (s *WebPushSubscriptionStore) Upsert(ctx context.Context, tenantID, userID, id string, input integrationmodel.WebPushSubscriptionInput) (integrationmodel.WebPushSubscription, error) {
 	if s.transactions != nil {
 		var value integrationmodel.WebPushSubscription
 		err := s.withTransaction(ctx, func(store *WebPushSubscriptionStore) error {
 			var operationErr error
-			value, operationErr = store.Upsert(ctx, workspaceID, userID, id, input)
+			value, operationErr = store.Upsert(ctx, tenantID, userID, id, input)
 			return operationErr
 		})
 		return value, err
 	}
-	workspaceID, userID, id = strings.TrimSpace(workspaceID), strings.TrimSpace(userID), strings.TrimSpace(id)
+	tenantID, userID, id = strings.TrimSpace(tenantID), strings.TrimSpace(userID), strings.TrimSpace(id)
 	if scope, scoped := integrationmodel.AccessScopeFromContext(ctx); scoped {
 		userID = scope.ActorID
 		if !scopeAllowsUser(scope, userID) {
@@ -156,10 +156,10 @@ func (s *WebPushSubscriptionStore) Upsert(ctx context.Context, workspaceID, user
 		}
 	}
 	endpoint := strings.TrimSpace(input.Endpoint)
-	if workspaceID == "" || userID == "" || id == "" || len(id) > 200 || !strings.HasPrefix(endpoint, "https://") || strings.TrimSpace(input.P256DH) == "" || strings.TrimSpace(input.Auth) == "" {
+	if tenantID == "" || userID == "" || id == "" || len(id) > 200 || !strings.HasPrefix(endpoint, "https://") || strings.TrimSpace(input.P256DH) == "" || strings.TrimSpace(input.Auth) == "" {
 		return integrationmodel.WebPushSubscription{}, fmt.Errorf("Integration Web Push subscription is invalid")
 	}
-	id, err := entityid.Derive("pushsub", "integration.web-push-subscription", workspaceID, userID, id)
+	id, err := entityid.Derive("pushsub", "integration.web-push-subscription", tenantID, userID, id)
 	if err != nil {
 		return integrationmodel.WebPushSubscription{}, err
 	}
@@ -168,13 +168,13 @@ func (s *WebPushSubscriptionStore) Upsert(ctx context.Context, workspaceID, user
 			return integrationmodel.WebPushSubscription{}, fmt.Errorf("Integration Web Push subscription expiry is invalid")
 		}
 	}
-	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, workspaceID, subjectFenceReference{"subject", "", userID}); err != nil {
+	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, tenantID, subjectFenceReference{"subject", "", userID}); err != nil {
 		return integrationmodel.WebPushSubscription{}, err
 	}
 	hash := sha256.Sum256([]byte(endpoint))
 	endpointHash := hex.EncodeToString(hash[:])
 	now := time.Now().UTC().UnixMilli()
-	existing, found, err := s.material(ctx, workspaceID, id)
+	existing, found, err := s.material(ctx, tenantID, id)
 	if err != nil {
 		return integrationmodel.WebPushSubscription{}, err
 	}
@@ -183,11 +183,11 @@ func (s *WebPushSubscriptionStore) Upsert(ctx context.Context, workspaceID, user
 		return integrationmodel.WebPushSubscription{}, fmt.Errorf("Integration Web Push subscription was not found")
 	}
 	if found {
-		where, whereErr := scopedWhere(ctx, workspaceID, "user_id", "", query.Equal("subscription_id", id))
+		where, whereErr := scopedWhere(ctx, tenantID, "user_id", "", query.Equal("subscription_id", id))
 		if whereErr != nil {
 			return integrationmodel.WebPushSubscription{}, whereErr
 		}
-		statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_web_push_subscriptions").Set("endpoint_hash", endpointHash).Set("endpoint", endpoint).Set("p256dh", strings.TrimSpace(input.P256DH)).Set("auth_secret", strings.TrimSpace(input.Auth)).Set("status", "active").Set("expires_at", timestampMillis(input.ExpiresAt)).Set("updated_at", now).Set("revoked_at", int64(0)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, workspaceID, "_integration_web_push_subscriptions", id), where)).Build()
+		statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_web_push_subscriptions").Set("endpoint_hash", endpointHash).Set("endpoint", endpoint).Set("p256dh", strings.TrimSpace(input.P256DH)).Set("auth_secret", strings.TrimSpace(input.Auth)).Set("status", "active").Set("expires_at", timestampMillis(input.ExpiresAt)).Set("updated_at", now).Set("revoked_at", int64(0)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, tenantID, "_integration_web_push_subscriptions", id), where)).Build()
 		if err != nil {
 			return integrationmodel.WebPushSubscription{}, err
 		}
@@ -195,7 +195,7 @@ func (s *WebPushSubscriptionStore) Upsert(ctx context.Context, workspaceID, user
 			return integrationmodel.WebPushSubscription{}, err
 		}
 	} else {
-		statement, args, err := query.NewInsertBuilder(s.dialect, "_integration_web_push_subscriptions").Columns("subscription_id", "workspace_id", "user_id", "endpoint_hash", "endpoint", "p256dh", "auth_secret", "status", "expires_at", "created_at", "updated_at", "revoked_at").Values(id, workspaceID, userID, endpointHash, endpoint, strings.TrimSpace(input.P256DH), strings.TrimSpace(input.Auth), "active", timestampMillis(input.ExpiresAt), now, now, int64(0)).Build()
+		statement, args, err := query.NewInsertBuilder(s.dialect, "_integration_web_push_subscriptions").Columns("subscription_id", "tenant_id", "user_id", "endpoint_hash", "endpoint", "p256dh", "auth_secret", "status", "expires_at", "created_at", "updated_at", "revoked_at").Values(id, tenantID, userID, endpointHash, endpoint, strings.TrimSpace(input.P256DH), strings.TrimSpace(input.Auth), "active", timestampMillis(input.ExpiresAt), now, now, int64(0)).Build()
 		if err != nil {
 			return integrationmodel.WebPushSubscription{}, err
 		}
@@ -203,21 +203,21 @@ func (s *WebPushSubscriptionStore) Upsert(ctx context.Context, workspaceID, user
 			return integrationmodel.WebPushSubscription{}, err
 		}
 	}
-	value, _, err := s.material(ctx, workspaceID, id)
+	value, _, err := s.material(ctx, tenantID, id)
 	return value.public(), err
 }
 
-func (s *WebPushSubscriptionStore) Revoke(ctx context.Context, workspaceID, userID, id string) (integrationmodel.WebPushSubscription, error) {
+func (s *WebPushSubscriptionStore) Revoke(ctx context.Context, tenantID, userID, id string) (integrationmodel.WebPushSubscription, error) {
 	if s.transactions != nil {
 		var value integrationmodel.WebPushSubscription
 		err := s.withTransaction(ctx, func(store *WebPushSubscriptionStore) error {
 			var operationErr error
-			value, operationErr = store.Revoke(ctx, workspaceID, userID, id)
+			value, operationErr = store.Revoke(ctx, tenantID, userID, id)
 			return operationErr
 		})
 		return value, err
 	}
-	value, found, err := s.material(ctx, strings.TrimSpace(workspaceID), strings.TrimSpace(id))
+	value, found, err := s.material(ctx, strings.TrimSpace(tenantID), strings.TrimSpace(id))
 	if err != nil {
 		return integrationmodel.WebPushSubscription{}, err
 	}
@@ -229,33 +229,33 @@ func (s *WebPushSubscriptionStore) Revoke(ctx context.Context, workspaceID, user
 		return value.public(), nil
 	}
 	now := time.Now().UTC().UnixMilli()
-	where, err := scopedWhere(ctx, workspaceID, "user_id", "", query.Equal("subscription_id", id))
+	where, err := scopedWhere(ctx, tenantID, "user_id", "", query.Equal("subscription_id", id))
 	if err != nil {
 		return integrationmodel.WebPushSubscription{}, err
 	}
-	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_web_push_subscriptions").Set("endpoint", "").Set("p256dh", "").Set("auth_secret", "").Set("status", "revoked").Set("updated_at", now).Set("revoked_at", now).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, workspaceID, "_integration_web_push_subscriptions", id), where)).Build()
+	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_web_push_subscriptions").Set("endpoint", "").Set("p256dh", "").Set("auth_secret", "").Set("status", "revoked").Set("updated_at", now).Set("revoked_at", now).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, tenantID, "_integration_web_push_subscriptions", id), where)).Build()
 	if err != nil {
 		return integrationmodel.WebPushSubscription{}, err
 	}
 	if _, err = s.database.ExecContext(ctx, statement, args...); err != nil {
 		return integrationmodel.WebPushSubscription{}, err
 	}
-	value, _, err = s.material(ctx, workspaceID, id)
+	value, _, err = s.material(ctx, tenantID, id)
 	return value.public(), err
 }
 
-func (s *WebPushSubscriptionStore) CleanupExpired(ctx context.Context, workspaceID string) (int, error) {
+func (s *WebPushSubscriptionStore) CleanupExpired(ctx context.Context, tenantID string) (int, error) {
 	if s.transactions != nil {
 		var count int
 		err := s.withTransaction(ctx, func(store *WebPushSubscriptionStore) error {
 			var operationErr error
-			count, operationErr = store.CleanupExpired(ctx, workspaceID)
+			count, operationErr = store.CleanupExpired(ctx, tenantID)
 			return operationErr
 		})
 		return count, err
 	}
 	now := time.Now().UTC().UnixMilli()
-	where, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "", "", query.Equal("status", "active"), query.NotEqual("expires_at", int64(0)), query.LessThan("expires_at", now))
+	where, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "", "", query.Equal("status", "active"), query.NotEqual("expires_at", int64(0)), query.LessThan("expires_at", now))
 	if err != nil {
 		return 0, err
 	}
@@ -291,11 +291,11 @@ func (s *WebPushSubscriptionStore) CleanupExpired(ctx context.Context, workspace
 		if end > len(ids) {
 			end = len(ids)
 		}
-		chunkWhere, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "", "", query.Equal("status", "active"), query.NotEqual("expires_at", int64(0)), query.LessThan("expires_at", now), query.In("subscription_id", stringsToAny(ids[start:end])...))
+		chunkWhere, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "", "", query.Equal("status", "active"), query.NotEqual("expires_at", int64(0)), query.LessThan("expires_at", now), query.In("subscription_id", stringsToAny(ids[start:end])...))
 		if err != nil {
 			return 0, err
 		}
-		statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_web_push_subscriptions").Set("endpoint", "").Set("p256dh", "").Set("auth_secret", "").Set("status", "expired").Set("updated_at", now).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, strings.TrimSpace(workspaceID), "_integration_web_push_subscriptions", ids[start:end]...), chunkWhere)).Build()
+		statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_web_push_subscriptions").Set("endpoint", "").Set("p256dh", "").Set("auth_secret", "").Set("status", "expired").Set("updated_at", now).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, strings.TrimSpace(tenantID), "_integration_web_push_subscriptions", ids[start:end]...), chunkWhere)).Build()
 		if err != nil {
 			return 0, err
 		}
@@ -338,18 +338,18 @@ type webPushMaterial struct {
 }
 
 func (v webPushMaterial) public() integrationmodel.WebPushSubscription { return v.WebPushSubscription }
-func (s *WebPushSubscriptionStore) material(ctx context.Context, workspaceID, id string) (webPushMaterial, bool, error) {
-	where, err := scopedWhere(ctx, workspaceID, "user_id", "", query.Equal("subscription_id", id))
+func (s *WebPushSubscriptionStore) material(ctx context.Context, tenantID, id string) (webPushMaterial, bool, error) {
+	where, err := scopedWhere(ctx, tenantID, "user_id", "", query.Equal("subscription_id", id))
 	if err != nil {
 		return webPushMaterial{}, false, err
 	}
-	queryValue, args, err := query.NewSelectBuilder(s.dialect, "_integration_web_push_subscriptions").Columns("subscription_id", "workspace_id", "user_id", "endpoint_hash", "endpoint", "p256dh", "auth_secret", "status", "expires_at", "created_at", "updated_at", "revoked_at").Where(where).Limit(1).Build()
+	queryValue, args, err := query.NewSelectBuilder(s.dialect, "_integration_web_push_subscriptions").Columns("subscription_id", "tenant_id", "user_id", "endpoint_hash", "endpoint", "p256dh", "auth_secret", "status", "expires_at", "created_at", "updated_at", "revoked_at").Where(where).Limit(1).Build()
 	if err != nil {
 		return webPushMaterial{}, false, err
 	}
 	var v webPushMaterial
 	var expiresAt, createdAt, updatedAt, revokedAt int64
-	err = s.database.QueryRowContext(ctx, queryValue, args...).Scan(&v.SubscriptionID, &v.WorkspaceID, &v.UserID, &v.EndpointHash, &v.Endpoint, &v.P256DH, &v.Auth, &v.Status, &expiresAt, &createdAt, &updatedAt, &revokedAt)
+	err = s.database.QueryRowContext(ctx, queryValue, args...).Scan(&v.SubscriptionID, &v.TenantID, &v.UserID, &v.EndpointHash, &v.Endpoint, &v.P256DH, &v.Auth, &v.Status, &expiresAt, &createdAt, &updatedAt, &revokedAt)
 	if err == sql.ErrNoRows {
 		return webPushMaterial{}, false, nil
 	}

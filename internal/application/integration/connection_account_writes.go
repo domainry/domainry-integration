@@ -51,7 +51,7 @@ func (s *AccountWriteService) AuthorizeConnectionAccountWrite(ctx context.Contex
 	if err := subject.Validate(); err != nil {
 		return model.ConnectionAccountWriteAccess{}, err
 	}
-	if strings.TrimSpace(subject.UserID) != subject.UserID || strings.TrimSpace(subject.WorkspaceID) != subject.WorkspaceID {
+	if strings.TrimSpace(subject.UserID) != subject.UserID || strings.TrimSpace(subject.TenantID) != subject.TenantID {
 		return model.ConnectionAccountWriteAccess{}, fmt.Errorf("Integration account write subject is invalid")
 	}
 	if err := op.Validate(); err != nil {
@@ -76,7 +76,7 @@ func (s *AccountWriteService) claim(ctx context.Context, subject model.Connectio
 	if err := s.current(ctx, claim, key); err != nil {
 		return model.AccountWriteClaim{}, err
 	}
-	identity, _ := json.Marshal([]string{subject.WorkspaceID, subject.UserID, request.RequestID})
+	identity, _ := json.Marshal([]string{subject.TenantID, subject.UserID, request.RequestID})
 	id := sha256.Sum256(identity)
 	claim.InvocationID = "account-write:" + hex.EncodeToString(id[:])
 	content, _ := json.Marshal(struct {
@@ -93,7 +93,7 @@ func (s *AccountWriteService) current(ctx context.Context, claim model.AccountWr
 	if err != nil {
 		return err
 	}
-	if access.Source != claim.Request.ExpectedSource || access.Source.WorkspaceID != claim.Subject.WorkspaceID || access.Source.ConnectionKey != key {
+	if access.Source != claim.Request.ExpectedSource || access.Source.TenantID != claim.Subject.TenantID || access.Source.ConnectionKey != key {
 		return fmt.Errorf("Integration account write authorization changed")
 	}
 	return nil

@@ -29,7 +29,7 @@ type ProviderCallTarget struct {
 func (r ProviderCallRequest) ValidateContent() error {
 	if r.ExpectedConnection != nil {
 		v := r.ExpectedConnection
-		if !boundedAccountWriteValue(v.ConnectionUpdatedAt, 1024) || !connector.ValidSHA256(v.ConnectionSHA256) || !boundedAccountWriteValue(v.ProviderKey, 255) || !connector.ValidSHA256(v.ContractSHA256) || r.PersistenceMode != ProviderCallPersistenceSensitive || !boundedAccountWriteValue(r.RequestID, 255) || !boundedAccountWriteValue(r.WorkspaceID, 255) || !boundedAccountWriteValue(r.ConnectorKey, 255) || !boundedAccountWriteValue(r.Operation, 128) || !boundedAccountWriteValue(r.ConnectionKey, 255) || !boundedAccountWriteValue(r.ActorID, 255) || !boundedAccountWriteValue(r.RoleKey, 255) || !boundedAccountWriteValue(r.MaskedDestination, 255) || r.Source.ExecutionID == "" || r.Source.Validate() != nil || len(r.Payload) > MaximumProviderCallContentBytes || !json.Valid(r.Payload) {
+		if !boundedAccountWriteValue(v.ConnectionUpdatedAt, 1024) || !connector.ValidSHA256(v.ConnectionSHA256) || !boundedAccountWriteValue(v.ProviderKey, 255) || !connector.ValidSHA256(v.ContractSHA256) || r.PersistenceMode != ProviderCallPersistenceSensitive || !boundedAccountWriteValue(r.RequestID, 255) || !boundedAccountWriteValue(r.TenantID, 255) || !boundedAccountWriteValue(r.ConnectorKey, 255) || !boundedAccountWriteValue(r.Operation, 128) || !boundedAccountWriteValue(r.ConnectionKey, 255) || !boundedAccountWriteValue(r.ActorID, 255) || !boundedAccountWriteValue(r.RoleKey, 255) || !boundedAccountWriteValue(r.MaskedDestination, 255) || r.Source.ExecutionID == "" || r.Source.Validate() != nil || len(r.Payload) > MaximumProviderCallContentBytes || !json.Valid(r.Payload) {
 			return fmt.Errorf("Integration guarded call requires a sensitive named connection, authenticated host source and bounded metadata")
 		}
 	}
@@ -62,12 +62,12 @@ func (r ProviderCallRequest) GuardedCallSHA256() string {
 		}{len(r.Content.Data), r.Content.SHA256, r.Content.ContentType}
 	}
 	raw, err := json.Marshal(struct {
-		RequestID, WorkspaceID, ActorID, RoleKey, ConnectorKey, ConnectionKey, Operation, MaskedDestination string
-		Source                                                                                              InvocationSource
-		Target                                                                                              *ProviderCallTarget
-		Payload                                                                                             json.RawMessage
-		Content                                                                                             any
-	}{r.RequestID, r.WorkspaceID, r.ActorID, r.RoleKey, r.ConnectorKey, r.ConnectionKey, r.Operation, r.MaskedDestination, r.Source, r.ExpectedConnection, r.Payload, content})
+		RequestID, TenantID, ActorID, RoleKey, ConnectorKey, ConnectionKey, Operation, MaskedDestination string
+		Source                                                                                           InvocationSource
+		Target                                                                                           *ProviderCallTarget
+		Payload                                                                                          json.RawMessage
+		Content                                                                                          any
+	}{r.RequestID, r.TenantID, r.ActorID, r.RoleKey, r.ConnectorKey, r.ConnectionKey, r.Operation, r.MaskedDestination, r.Source, r.ExpectedConnection, r.Payload, content})
 	if err != nil {
 		return ""
 	}

@@ -23,17 +23,17 @@ var (
 )
 
 func normalizedConnectionAccountSubject(subject integrationsdk.ConnectionAccountSubject) (integrationsdk.ConnectionAccountSubject, error) {
-	subject.WorkspaceID, subject.UserID = strings.TrimSpace(subject.WorkspaceID), strings.TrimSpace(subject.UserID)
+	subject.TenantID, subject.UserID = strings.TrimSpace(subject.TenantID), strings.TrimSpace(subject.UserID)
 	return subject, subject.Validate()
 }
 
 func requireConnectionAccountSubjectScope(ctx context.Context, subject integrationsdk.ConnectionAccountSubject) error {
 	if scope, scoped := integrationmodel.AccessScopeFromContext(ctx); scoped {
-		if !scope.Valid() || scope.WorkspaceID != subject.WorkspaceID || scope.ActorID != subject.UserID {
+		if !scope.Valid() || scope.TenantID != subject.TenantID || scope.ActorID != subject.UserID {
 			return fmt.Errorf("Integration connection account subject does not match the authorized principal")
 		}
-		personal, workspace := scope.ConnectionAccountAccess()
-		if subject.Access.Personal && !personal || subject.Access.Workspace && !workspace {
+		personal, tenant := scope.ConnectionAccountAccess()
+		if subject.Access.Personal && !personal || subject.Access.Tenant && !tenant {
 			return fmt.Errorf("Integration connection account access exceeds the authorized scope")
 		}
 	}
@@ -43,7 +43,7 @@ func requireConnectionAccountSubjectScope(ctx context.Context, subject integrati
 func connectionAccountProjection() []query.Projection {
 	return []query.Projection{
 		query.Project(query.QualifiedColumn("c", "connection_key")),
-		query.Project(query.QualifiedColumn("c", "workspace_id")),
+		query.Project(query.QualifiedColumn("c", "tenant_id")),
 		query.Project(query.QualifiedColumn("c", "connector_key")),
 		query.Project(query.QualifiedColumn("c", "provider_key")),
 		query.Project(query.QualifiedColumn("c", "name")),
@@ -57,7 +57,7 @@ func connectionAccountProjection() []query.Projection {
 
 func connectionAccountJoin() query.Join {
 	return query.InnerJoin("_integration_connections", "c", query.And(
-		query.EqualExpressions(query.QualifiedColumn("a", "workspace_id"), query.QualifiedColumn("c", "workspace_id")),
+		query.EqualExpressions(query.QualifiedColumn("a", "tenant_id"), query.QualifiedColumn("c", "tenant_id")),
 		query.EqualExpressions(query.QualifiedColumn("a", "connection_key"), query.QualifiedColumn("c", "connection_key")),
 	))
 }
@@ -66,11 +66,11 @@ func scanConnectionAccount(row rowScanner) (integrationsdk.ConnectionAccount, er
 	var value integrationsdk.ConnectionAccount
 	var name sql.NullString
 	var createdAt, updatedAt int64
-	if err := row.Scan(&value.Key, &value.WorkspaceID, &value.ConnectorKey, &value.ProviderKey, &name, &value.Scope, &value.OwnerUserID, &value.Status, &createdAt, &updatedAt); err != nil {
+	if err := row.Scan(&value.Key, &value.TenantID, &value.ConnectorKey, &value.ProviderKey, &name, &value.Scope, &value.OwnerUserID, &value.Status, &createdAt, &updatedAt); err != nil {
 		return value, err
 	}
 	value.Name, value.CreatedAt, value.UpdatedAt = name.String, timestampString(createdAt), timestampString(updatedAt)
-	if !value.Scope.Valid() || value.Scope == integrationsdk.ConnectionAccountScopePersonal && strings.TrimSpace(value.OwnerUserID) == "" || value.Scope == integrationsdk.ConnectionAccountScopeWorkspace && strings.TrimSpace(value.OwnerUserID) != "" {
+	if !value.Scope.Valid() || value.Scope == integrationsdk.ConnectionAccountScopePersonal && strings.TrimSpace(value.OwnerUserID) == "" || value.Scope == integrationsdk.ConnectionAccountScopeTenant && strings.TrimSpace(value.OwnerUserID) != "" {
 		return integrationsdk.ConnectionAccount{}, fmt.Errorf("Integration connection account ownership is invalid")
 	}
 	return value, nil
@@ -83,8 +83,8 @@ func connectionAccountAccess(subject integrationsdk.ConnectionAccountSubject) qu
 			query.EqualValue(query.QualifiedColumn("a", "scope"), string(integrationsdk.ConnectionAccountScopePersonal)),
 			query.EqualValue(query.QualifiedColumn("a", "owner_user_id"), subject.UserID)))
 	}
-	if subject.Access.Workspace {
-		branches = append(branches, query.EqualValue(query.QualifiedColumn("a", "scope"), string(integrationsdk.ConnectionAccountScopeWorkspace)))
+	if subject.Access.Tenant {
+		branches = append(branches, query.EqualValue(query.QualifiedColumn("a", "scope"), string(integrationsdk.ConnectionAccountScopeTenant)))
 	}
 	if len(branches) == 0 {
 		return query.AlwaysFalse()
@@ -93,7 +93,7 @@ func connectionAccountAccess(subject integrationsdk.ConnectionAccountSubject) qu
 	if len(branches) > 1 {
 		access = query.Or(branches...)
 	}
-	return query.And(query.EqualValue(query.QualifiedColumn("a", "workspace_id"), subject.WorkspaceID), access)
+	return query.And(query.EqualValue(query.QualifiedColumn("a", "tenant_id"), subject.TenantID), access)
 }
 
 func (s *ManagementStore) ListConnectionAccounts(ctx context.Context, subject integrationsdk.ConnectionAccountSubject) ([]integrationsdk.ConnectionAccount, error) {
@@ -142,8 +142,8 @@ func (s *ManagementStore) ListConnectionAccounts(ctx context.Context, subject in
 	return values, nil
 }
 
-func (s *ManagementStore) connectionAccount(ctx context.Context, workspaceID, key string, access query.Predicate) (integrationsdk.ConnectionAccount, error) {
-	workspaceID, err := requiredOwnerValue("workspace ID", workspaceID)
+func (s *ManagementStore) connectionAccount(ctx context.Context, tenantID, key string, access query.Predicate) (integrationsdk.ConnectionAccount, error) {
+	tenantID, err := requiredOwnerValue("tenant ID", tenantID)
 	if err != nil {
 		return integrationsdk.ConnectionAccount{}, err
 	}
@@ -152,7 +152,7 @@ func (s *ManagementStore) connectionAccount(ctx context.Context, workspaceID, ke
 		return integrationsdk.ConnectionAccount{}, err
 	}
 	predicates := []query.Predicate{
-		query.EqualValue(query.QualifiedColumn("a", "workspace_id"), workspaceID),
+		query.EqualValue(query.QualifiedColumn("a", "tenant_id"), tenantID),
 		query.EqualValue(query.QualifiedColumn("a", "connection_key"), key),
 	}
 	if access != nil {
@@ -179,7 +179,7 @@ func (s *ManagementStore) GetConnectionAccount(ctx context.Context, subject inte
 	if err = requireConnectionAccountSubjectScope(ctx, subject); err != nil {
 		return integrationsdk.ConnectionAccount{}, err
 	}
-	value, err := s.connectionAccount(ctx, subject.WorkspaceID, key, connectionAccountAccess(subject))
+	value, err := s.connectionAccount(ctx, subject.TenantID, key, connectionAccountAccess(subject))
 	if err == nil {
 		err = s.enrichAccountReadiness(ctx, &value)
 		if err == nil {
@@ -190,13 +190,13 @@ func (s *ManagementStore) GetConnectionAccount(ctx context.Context, subject inte
 }
 
 // The account has already passed the current user's ownership check. The
-// provider run lookup is then constrained to its workspace, connection and
+// provider run lookup is then constrained to its tenant, connection and
 // state kind; the provider-runs unique index has this exact left prefix.
 func (s *ManagementStore) enrichAccountBackground(ctx context.Context, account *integrationsdk.ConnectionAccount) error {
 	statement, args, err := query.NewSelectBuilder(s.dialect, providerRunTable).
 		Columns("task_key", "status", "progress_json", "attempt_count", "due_at", "last_success_at", "last_error_code", "updated_at").
 		Where(query.And(
-			query.Equal("workspace_id", account.WorkspaceID),
+			query.Equal("tenant_id", account.TenantID),
 			query.Equal("run_kind", providerRunKindState),
 			query.Equal("connection_key", account.Key),
 			query.NotEqual("status", "cancelled"),
@@ -260,14 +260,14 @@ func (s *ManagementStore) RetryConnectionAccountBackgroundTask(ctx context.Conte
 		})
 		return task, err
 	}
-	account, err := s.connectionAccount(ctx, subject.WorkspaceID, key, connectionAccountAccess(subject))
+	account, err := s.connectionAccount(ctx, subject.TenantID, key, connectionAccountAccess(subject))
 	if err != nil {
 		return integrationsdk.ConnectionAccountBackgroundTask{}, err
 	}
 	if account.Status != "active" {
 		return integrationsdk.ConnectionAccountBackgroundTask{}, errConnectionAccountBackgroundNotRetryable
 	}
-	if err = guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, subject.WorkspaceID, subjectFenceReference{"connection", "", account.Key}, subjectFenceReference{"subject", "", subject.UserID}); err != nil {
+	if err = guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, subject.TenantID, subjectFenceReference{"connection", "", account.Key}, subjectFenceReference{"subject", "", subject.UserID}); err != nil {
 		return integrationsdk.ConnectionAccountBackgroundTask{}, err
 	}
 	expected := timestampMillis(request.ExpectedUpdatedAt)
@@ -281,8 +281,8 @@ func (s *ManagementStore) RetryConnectionAccountBackgroundTask(ctx context.Conte
 		Set("lease_owner", "").Set("lease_expires_at", int64(0)).Set("updated_at", updatedAt).
 		SetExpression("wake_sequence", query.Add(query.Column("wake_sequence"), query.Value(1))).
 		Where(query.And(
-			subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, subject.WorkspaceID, providerRunTable, ""),
-			query.Equal("workspace_id", subject.WorkspaceID), query.Equal("run_kind", providerRunKindState),
+			subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, subject.TenantID, providerRunTable, ""),
+			query.Equal("tenant_id", subject.TenantID), query.Equal("run_kind", providerRunKindState),
 			query.Equal("connection_key", account.Key), query.Equal("run_key", taskKey),
 			query.Equal("updated_at", expected), query.In("status", "failed", "dead_letter"),
 		)).Build()
@@ -326,8 +326,8 @@ func (s *ManagementStore) TestConnectionAccount(ctx context.Context, subject int
 	if account.Readiness != nil && account.Readiness.Test != nil && !account.Readiness.Test.Allowed {
 		return integrationsdk.ConnectionAccountTestResult{}, fmt.Errorf("Integration connection account test scope is not granted")
 	}
-	trusted := integrationmodel.WithAccessScope(ctx, integrationmodel.AccessScope{WorkspaceID: subject.WorkspaceID, PermissionKey: "integration.connection_accounts.test", ActorID: subject.UserID, Unrestricted: true})
-	result, err := s.TestConnection(trusted, subject.WorkspaceID, account.Key, integrationsdk.ConnectionTestRequest{})
+	trusted := integrationmodel.WithAccessScope(ctx, integrationmodel.AccessScope{TenantID: subject.TenantID, PermissionKey: "integration.connection_accounts.test", ActorID: subject.UserID, Unrestricted: true})
+	result, err := s.TestConnection(trusted, subject.TenantID, account.Key, integrationsdk.ConnectionTestRequest{})
 	if err != nil {
 		return integrationsdk.ConnectionAccountTestResult{}, fmt.Errorf("Integration connection account test failed")
 	}
@@ -338,12 +338,12 @@ func (s *ManagementStore) TestConnectionAccount(ctx context.Context, subject int
 	return integrationsdk.ConnectionAccountTestResult{Account: current, Operation: "test_connection", Connected: result.Receipt.Status == integrationsdk.DeliveryStatusSucceeded, Receipt: result.Receipt}, nil
 }
 
-func (s *ManagementStore) RegisterConnectionAccount(ctx context.Context, workspaceID, key, actorID string, input integrationsdk.ConnectionAccountRegistration) (integrationsdk.ConnectionAccount, error) {
-	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, workspaceID, subjectFenceReference{"subject", "", input.OwnerUserID}, subjectFenceReference{"connection", "", key}); err != nil {
+func (s *ManagementStore) RegisterConnectionAccount(ctx context.Context, tenantID, key, actorID string, input integrationsdk.ConnectionAccountRegistration) (integrationsdk.ConnectionAccount, error) {
+	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, tenantID, subjectFenceReference{"subject", "", input.OwnerUserID}, subjectFenceReference{"connection", "", key}); err != nil {
 		return integrationsdk.ConnectionAccount{}, err
 	}
-	workspaceID, key, actorID = strings.TrimSpace(workspaceID), strings.TrimSpace(key), strings.TrimSpace(actorID)
-	if err := requireAllDataScope(ctx, workspaceID); err != nil {
+	tenantID, key, actorID = strings.TrimSpace(tenantID), strings.TrimSpace(key), strings.TrimSpace(actorID)
+	if err := requireAllDataScope(ctx, tenantID); err != nil {
 		return integrationsdk.ConnectionAccount{}, err
 	}
 	if err := input.Validate(); err != nil {
@@ -358,17 +358,17 @@ func (s *ManagementStore) RegisterConnectionAccount(ctx context.Context, workspa
 		var value integrationsdk.ConnectionAccount
 		err := s.withTransaction(ctx, func(store *ManagementStore) error {
 			var operationErr error
-			value, operationErr = store.RegisterConnectionAccount(ctx, workspaceID, key, actorID, input)
+			value, operationErr = store.RegisterConnectionAccount(ctx, tenantID, key, actorID, input)
 			return operationErr
 		})
 		return value, err
 	}
-	connection, err := s.GetConnection(ctx, workspaceID, key)
+	connection, err := s.GetConnection(ctx, tenantID, key)
 	if err != nil {
 		return integrationsdk.ConnectionAccount{}, err
 	}
 	now := ownerNow()
-	where := query.And(query.Equal("workspace_id", workspaceID), query.Equal("connection_key", key))
+	where := query.And(query.Equal("tenant_id", tenantID), query.Equal("connection_key", key))
 	lookup, args, err := query.NewSelectBuilder(s.dialect, "_integration_connection_accounts").Columns("connection_key").Where(where).Limit(1).Build()
 	if err != nil {
 		return integrationsdk.ConnectionAccount{}, err
@@ -377,7 +377,7 @@ func (s *ManagementStore) RegisterConnectionAccount(ctx context.Context, workspa
 	lookupErr := s.database.QueryRowContext(ctx, lookup, args...).Scan(&existingKey)
 	switch lookupErr {
 	case sql.ErrNoRows:
-		statement, values, buildErr := query.NewInsertBuilder(s.dialect, "_integration_connection_accounts").Columns("workspace_id", "connection_key", "scope", "owner_user_id", "created_by", "created_at", "updated_at").Values(workspaceID, key, input.Scope, input.OwnerUserID, actorID, timestampMillis(now), timestampMillis(now)).Build()
+		statement, values, buildErr := query.NewInsertBuilder(s.dialect, "_integration_connection_accounts").Columns("tenant_id", "connection_key", "scope", "owner_user_id", "created_by", "created_at", "updated_at").Values(tenantID, key, input.Scope, input.OwnerUserID, actorID, timestampMillis(now), timestampMillis(now)).Build()
 		if buildErr != nil {
 			return integrationsdk.ConnectionAccount{}, buildErr
 		}
@@ -385,7 +385,7 @@ func (s *ManagementStore) RegisterConnectionAccount(ctx context.Context, workspa
 			return integrationsdk.ConnectionAccount{}, fmt.Errorf("insert Integration connection account: %w", err)
 		}
 	case nil:
-		existing, readErr := s.connectionAccount(ctx, workspaceID, key, nil)
+		existing, readErr := s.connectionAccount(ctx, tenantID, key, nil)
 		if readErr != nil {
 			return integrationsdk.ConnectionAccount{}, readErr
 		}
@@ -399,7 +399,7 @@ func (s *ManagementStore) RegisterConnectionAccount(ctx context.Context, workspa
 	if err = s.syncConnectionAccountSecrets(ctx, connection); err != nil {
 		return integrationsdk.ConnectionAccount{}, err
 	}
-	return s.connectionAccount(ctx, workspaceID, key, nil)
+	return s.connectionAccount(ctx, tenantID, key, nil)
 }
 
 func connectionAccountSecretReferences(refs map[string]string) ([]string, string, error) {
@@ -437,7 +437,7 @@ func (s *ManagementStore) syncConnectionAccountSecrets(ctx context.Context, conn
 	if err := s.rejectReservedAccountSecrets(ctx, connection); err != nil {
 		return err
 	}
-	accountWhere := query.And(query.Equal("workspace_id", connection.WorkspaceID), query.Equal("connection_key", connection.Key))
+	accountWhere := query.And(query.Equal("tenant_id", connection.TenantID), query.Equal("connection_key", connection.Key))
 	lookup, args, err := query.NewSelectBuilder(s.dialect, "_integration_connection_accounts").Columns("connection_key").Where(accountWhere).Limit(1).Build()
 	if err != nil {
 		return err
@@ -453,7 +453,7 @@ func (s *ManagementStore) syncConnectionAccountSecrets(ctx context.Context, conn
 		return err
 	}
 	if oauthApplicationKey != "" {
-		application, ciphertext, applicationErr := s.oauthApplication(ctx, connection.WorkspaceID, oauthApplicationKey)
+		application, ciphertext, applicationErr := s.oauthApplication(ctx, connection.TenantID, oauthApplicationKey)
 		if applicationErr != nil || !application.Configured || application.ClientID == "" || ciphertext == "" || application.ConnectorKey != connection.ConnectorKey || application.ProviderKey != connection.ProviderKey {
 			return fmt.Errorf("Integration connection account OAuth application credentials are unavailable")
 		}
@@ -462,7 +462,7 @@ func (s *ManagementStore) syncConnectionAccountSecrets(ctx context.Context, conn
 		return err
 	}
 	for _, key := range keys {
-		statement, values, buildErr := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns("status", "value_ref", "connection_key").Where(query.And(query.Equal("workspace_id", connection.WorkspaceID), query.Equal("credential_type", "secret"), query.Equal("secret_key", key))).Limit(1).Build()
+		statement, values, buildErr := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns("status", "value_ref", "connection_key").Where(query.And(query.Equal("tenant_id", connection.TenantID), query.Equal("credential_type", "secret"), query.Equal("secret_key", key))).Limit(1).Build()
 		if buildErr != nil {
 			return buildErr
 		}
@@ -480,7 +480,7 @@ func (s *ManagementStore) syncConnectionAccountSecrets(ctx context.Context, conn
 	}
 	for _, key := range keys {
 		statement, values, buildErr := query.NewUpdateBuilder(s.dialect, "_integration_secrets").Set("connection_key", connection.Key).Where(query.And(
-			query.Equal("workspace_id", connection.WorkspaceID), query.Equal("credential_type", "secret"), query.Equal("secret_key", key),
+			query.Equal("tenant_id", connection.TenantID), query.Equal("credential_type", "secret"), query.Equal("secret_key", key),
 			query.Or(query.Equal("connection_key", ""), query.Equal("connection_key", connection.Key)),
 		)).Build()
 		if buildErr != nil {
@@ -494,7 +494,7 @@ func (s *ManagementStore) syncConnectionAccountSecrets(ctx context.Context, conn
 			return fmt.Errorf("reserve Integration connection account secret %q: ownership changed", key)
 		}
 	}
-	release := query.And(query.Equal("workspace_id", connection.WorkspaceID), query.Equal("credential_type", "secret"), query.Equal("connection_key", connection.Key))
+	release := query.And(query.Equal("tenant_id", connection.TenantID), query.Equal("credential_type", "secret"), query.Equal("connection_key", connection.Key))
 	if len(keys) > 0 {
 		values := make([]any, len(keys))
 		for index, key := range keys {
@@ -545,8 +545,8 @@ func (s *ManagementStore) RevokeConnectionAccount(ctx context.Context, subject i
 		return integrationsdk.ConnectionAccount{}, errConnectionAccountChanged
 	}
 	now := ownerRevisionAfter(account.UpdatedAt)
-	connectionWhere := query.And(query.Equal("workspace_id", subject.WorkspaceID), query.Equal("connection_key", account.Key), query.Equal("updated_at", timestampMillis(expectedUpdatedAt)))
-	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_connections").Set("status", "revoked").Set("updated_at", timestampMillis(now)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, subject.WorkspaceID, "_integration_connections", ownerID("connection_", subject.WorkspaceID, account.Key)), connectionWhere)).Build()
+	connectionWhere := query.And(query.Equal("tenant_id", subject.TenantID), query.Equal("connection_key", account.Key), query.Equal("updated_at", timestampMillis(expectedUpdatedAt)))
+	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_connections").Set("status", "revoked").Set("updated_at", timestampMillis(now)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, subject.TenantID, "_integration_connections", ownerID("connection_", subject.TenantID, account.Key)), connectionWhere)).Build()
 	if err != nil {
 		return integrationsdk.ConnectionAccount{}, err
 	}
@@ -557,13 +557,13 @@ func (s *ManagementStore) RevokeConnectionAccount(ctx context.Context, subject i
 	if affected, _ := result.RowsAffected(); affected != 1 {
 		return integrationsdk.ConnectionAccount{}, errConnectionAccountChanged
 	}
-	if err = cancelProviderTasksForConnection(ctx, s.database, s.dialect, s.subjectLifecycle, subject.WorkspaceID, account.Key, time.UnixMilli(timestampMillis(now))); err != nil {
+	if err = cancelProviderTasksForConnection(ctx, s.database, s.dialect, s.subjectLifecycle, subject.TenantID, account.Key, time.UnixMilli(timestampMillis(now))); err != nil {
 		return integrationsdk.ConnectionAccount{}, err
 	}
-	if err = s.setProviderAccountRoutesInactive(ctx, subject.WorkspaceID, account.Key); err != nil {
+	if err = s.setProviderAccountRoutesInactive(ctx, subject.TenantID, account.Key); err != nil {
 		return integrationsdk.ConnectionAccount{}, err
 	}
-	secretQuery, secretArgs, err := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns("secret_key").Where(query.And(query.Equal("workspace_id", subject.WorkspaceID), query.Equal("credential_type", "secret"), query.Equal("connection_key", account.Key))).OrderBy(query.Ascending("secret_key")).Build()
+	secretQuery, secretArgs, err := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns("secret_key").Where(query.And(query.Equal("tenant_id", subject.TenantID), query.Equal("credential_type", "secret"), query.Equal("connection_key", account.Key))).OrderBy(query.Ascending("secret_key")).Build()
 	if err != nil {
 		return integrationsdk.ConnectionAccount{}, err
 	}
@@ -588,8 +588,8 @@ func (s *ManagementStore) RevokeConnectionAccount(ctx context.Context, subject i
 		return integrationsdk.ConnectionAccount{}, err
 	}
 	for _, secret := range secrets {
-		secretWhere := query.And(query.Equal("workspace_id", subject.WorkspaceID), query.Equal("credential_type", "secret"), query.Equal("secret_key", secret), query.Equal("status", "active"))
-		update, values, buildErr := query.NewUpdateBuilder(s.dialect, "_integration_secrets").Set("status", "revoked").Set("revoked_at", timestampMillis(now)).Set("updated_at", timestampMillis(now)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, subject.WorkspaceID, "_integration_secrets", ownerID("secret_", subject.WorkspaceID, secret)), secretWhere)).Build()
+		secretWhere := query.And(query.Equal("tenant_id", subject.TenantID), query.Equal("credential_type", "secret"), query.Equal("secret_key", secret), query.Equal("status", "active"))
+		update, values, buildErr := query.NewUpdateBuilder(s.dialect, "_integration_secrets").Set("status", "revoked").Set("revoked_at", timestampMillis(now)).Set("updated_at", timestampMillis(now)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, subject.TenantID, "_integration_secrets", ownerID("secret_", subject.TenantID, secret)), secretWhere)).Build()
 		if buildErr != nil {
 			return integrationsdk.ConnectionAccount{}, buildErr
 		}
@@ -612,7 +612,7 @@ func (s *ManagementStore) rejectReservedAccountSecrets(ctx context.Context, conn
 			continue
 		}
 		key := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ref), "secret:"))
-		statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns("connection_key").Where(query.And(query.Equal("workspace_id", connection.WorkspaceID), query.Equal("credential_type", "secret"), query.Equal("secret_key", key))).Limit(1).Build()
+		statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns("connection_key").Where(query.And(query.Equal("tenant_id", connection.TenantID), query.Equal("credential_type", "secret"), query.Equal("secret_key", key))).Limit(1).Build()
 		if err != nil {
 			return err
 		}
@@ -635,7 +635,7 @@ func (s *ManagementStore) rejectExistingCredentialAliases(ctx context.Context, c
 	if len(keys) == 0 {
 		return nil
 	}
-	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("connection_key", "secret_refs_json").Where(query.Equal("workspace_id", connection.WorkspaceID)).Build()
+	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("connection_key", "secret_refs_json").Where(query.Equal("tenant_id", connection.TenantID)).Build()
 	if err != nil {
 		return err
 	}

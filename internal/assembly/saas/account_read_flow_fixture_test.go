@@ -69,7 +69,7 @@ func (f *accountReadFlowFixture) open() {
 	adapter := f.binding.(modulehttp.Provider).HTTPAdapters()[0]
 	f.product = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		p := saasAccountPrincipal("workspace-a", user, false)
+		p := saasAccountPrincipal("tenant-a", user, false)
 		if f.allowRead.Load() {
 			for _, action := range []string{"read_access", "read"} {
 				p.AccessBundle.FunctionGrants = append(p.AccessBundle.FunctionGrants, identity.FunctionGrant{Resource: "integration.connection_accounts", Action: identity.Action(action), Effect: identity.EffectAllow})

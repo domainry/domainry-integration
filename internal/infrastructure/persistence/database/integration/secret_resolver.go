@@ -61,15 +61,15 @@ func parseOAuthApplicationCredentialReference(reference string) (applicationKey,
 	}
 }
 
-func (s *SecretResolver) ApplySecretUpdates(ctx context.Context, workspaceID string, references, updates map[string]string) error {
-	return s.applySecretUpdates(ctx, workspaceID, references, nil, updates)
+func (s *SecretResolver) ApplySecretUpdates(ctx context.Context, tenantID string, references, updates map[string]string) error {
+	return s.applySecretUpdates(ctx, tenantID, references, nil, updates)
 }
 
-func (s *SecretResolver) ApplySecretUpdatesIfCurrent(ctx context.Context, workspaceID string, references map[string]string, versions map[string]providerSecretVersion, updates map[string]string) error {
+func (s *SecretResolver) ApplySecretUpdatesIfCurrent(ctx context.Context, tenantID string, references map[string]string, versions map[string]providerSecretVersion, updates map[string]string) error {
 	if versions == nil {
 		return fmt.Errorf("Integration Provider secret update snapshot is required")
 	}
-	return s.applySecretUpdates(ctx, workspaceID, references, versions, updates)
+	return s.applySecretUpdates(ctx, tenantID, references, versions, updates)
 }
 
 var errProviderSecretChanged = errors.New("Integration Provider credential changed while the request was running")
@@ -79,9 +79,9 @@ type preparedProviderSecretUpdate struct {
 	expected                                     *providerSecretVersion
 }
 
-func (s *SecretResolver) applySecretUpdates(ctx context.Context, workspaceID string, references map[string]string, versions map[string]providerSecretVersion, updates map[string]string) error {
-	workspaceID = strings.TrimSpace(workspaceID)
-	if workspaceID == "" || s.cipher == nil {
+func (s *SecretResolver) applySecretUpdates(ctx context.Context, tenantID string, references map[string]string, versions map[string]providerSecretVersion, updates map[string]string) error {
+	tenantID = strings.TrimSpace(tenantID)
+	if tenantID == "" || s.cipher == nil {
 		return fmt.Errorf("Integration Provider secret update storage is unavailable")
 	}
 	fields := make([]string, 0, len(updates))
@@ -100,7 +100,7 @@ func (s *SecretResolver) applySecretUpdates(ctx context.Context, workspaceID str
 		if secretKey == "" || s.cipher == nil {
 			return fmt.Errorf("Integration Provider secret update %q has no writable material", fieldKey)
 		}
-		ciphertext, err := s.cipher.EncryptSecretMaterial(ctx, workspaceID, secretKey, plaintext)
+		ciphertext, err := s.cipher.EncryptSecretMaterial(ctx, tenantID, secretKey, plaintext)
 		if err != nil {
 			return fmt.Errorf("encrypt Integration Provider secret update %q: %w", fieldKey, err)
 		}
@@ -119,7 +119,7 @@ func (s *SecretResolver) applySecretUpdates(ctx context.Context, workspaceID str
 		return nil
 	}
 	if s.transactions == nil {
-		return s.applyPreparedSecretUpdates(ctx, workspaceID, prepared)
+		return s.applyPreparedSecretUpdates(ctx, tenantID, prepared)
 	}
 	tx, err := s.transactions.BeginTx(ctx, nil)
 	if err != nil {
@@ -128,7 +128,7 @@ func (s *SecretResolver) applySecretUpdates(ctx context.Context, workspaceID str
 	defer func() { _ = tx.Rollback() }()
 	scoped := *s
 	scoped.database, scoped.transactions = tx, nil
-	if err := scoped.applyPreparedSecretUpdates(ctx, workspaceID, prepared); err != nil {
+	if err := scoped.applyPreparedSecretUpdates(ctx, tenantID, prepared); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -139,10 +139,10 @@ type currentProviderSecret struct {
 	fingerprint, updatedAt string
 }
 
-func (s *SecretResolver) applyPreparedSecretUpdates(ctx context.Context, workspaceID string, prepared []preparedProviderSecretUpdate) error {
+func (s *SecretResolver) applyPreparedSecretUpdates(ctx context.Context, tenantID string, prepared []preparedProviderSecretUpdate) error {
 	current := make([]currentProviderSecret, 0, len(prepared))
 	for _, item := range prepared {
-		statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns("status", "value_ref", "fingerprint", "updated_at").Where(query.And(query.Equal("workspace_id", workspaceID), query.Equal("credential_type", "secret"), query.Equal("secret_key", item.secretKey))).Limit(1).Build()
+		statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns("status", "value_ref", "fingerprint", "updated_at").Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("credential_type", "secret"), query.Equal("secret_key", item.secretKey))).Limit(1).Build()
 		if err != nil {
 			return err
 		}
@@ -158,7 +158,7 @@ func (s *SecretResolver) applyPreparedSecretUpdates(ctx context.Context, workspa
 		if item.expected != nil && (item.expected.Fingerprint != fingerprint.String || item.expected.UpdatedAt != timestampString(updatedAt)) {
 			return fmt.Errorf("%w: %s", errProviderSecretChanged, item.fieldKey)
 		}
-		materialStatement, materialArgs, err := query.NewSelectBuilder(s.dialect, "_integration_secret_materials").Columns("secret_key").Where(query.And(query.Equal("workspace_id", workspaceID), query.Equal("secret_key", item.secretKey))).Limit(1).Build()
+		materialStatement, materialArgs, err := query.NewSelectBuilder(s.dialect, "_integration_secret_materials").Columns("secret_key").Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("secret_key", item.secretKey))).Limit(1).Build()
 		if err != nil {
 			return err
 		}
@@ -176,8 +176,8 @@ func (s *SecretResolver) applyPreparedSecretUpdates(ctx context.Context, workspa
 	}
 	updatedAt := now.UnixMilli()
 	for _, item := range current {
-		where := query.And(query.Equal("workspace_id", workspaceID), query.Equal("credential_type", "secret"), query.Equal("secret_key", item.secretKey), query.Equal("status", "active"), query.Equal("value_ref", "material:"+item.secretKey), query.Equal("fingerprint", item.fingerprint), query.Equal("updated_at", timestampMillis(item.updatedAt)))
-		statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_secrets").Set("fingerprint", item.preparedProviderSecretUpdate.fingerprint).Set("rotated_at", updatedAt).Set("updated_at", updatedAt).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, workspaceID, "_integration_secrets", ownerID("secret_", workspaceID, item.secretKey)), where)).Build()
+		where := query.And(query.Equal("tenant_id", tenantID), query.Equal("credential_type", "secret"), query.Equal("secret_key", item.secretKey), query.Equal("status", "active"), query.Equal("value_ref", "material:"+item.secretKey), query.Equal("fingerprint", item.fingerprint), query.Equal("updated_at", timestampMillis(item.updatedAt)))
+		statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_secrets").Set("fingerprint", item.preparedProviderSecretUpdate.fingerprint).Set("rotated_at", updatedAt).Set("updated_at", updatedAt).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, tenantID, "_integration_secrets", ownerID("secret_", tenantID, item.secretKey)), where)).Build()
 		if err != nil {
 			return err
 		}
@@ -188,7 +188,7 @@ func (s *SecretResolver) applyPreparedSecretUpdates(ctx context.Context, workspa
 		if affected, _ := result.RowsAffected(); affected != 1 {
 			return fmt.Errorf("%w: %s", errProviderSecretChanged, item.fieldKey)
 		}
-		statement, args, err = query.NewUpdateBuilder(s.dialect, "_integration_secret_materials").Set("ciphertext", item.ciphertext).Set("updated_at", updatedAt).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, workspaceID, "_integration_secret_materials", ownerID("secret_material_", workspaceID, item.secretKey)), query.And(query.Equal("workspace_id", workspaceID), query.Equal("secret_key", item.secretKey)))).Build()
+		statement, args, err = query.NewUpdateBuilder(s.dialect, "_integration_secret_materials").Set("ciphertext", item.ciphertext).Set("updated_at", updatedAt).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, tenantID, "_integration_secret_materials", ownerID("secret_material_", tenantID, item.secretKey)), query.And(query.Equal("tenant_id", tenantID), query.Equal("secret_key", item.secretKey)))).Build()
 		if err != nil {
 			return err
 		}
@@ -207,15 +207,15 @@ func NewSecretResolver(database modulehost.Database, dialect modulehost.Dialect,
 	return &SecretResolver{database: database, transactions: database, dialect: dialect, cipher: cipher, subjectLifecycle: subjectLifecyclePersistence(subjectLifecycle)}
 }
 
-func (s *SecretResolver) ResolveSecretReferences(ctx context.Context, workspaceID string, references map[string]string) (map[string]string, error) {
-	resolved, err := s.ResolveSecretReferencesSnapshot(ctx, workspaceID, references)
+func (s *SecretResolver) ResolveSecretReferences(ctx context.Context, tenantID string, references map[string]string) (map[string]string, error) {
+	resolved, err := s.ResolveSecretReferencesSnapshot(ctx, tenantID, references)
 	return resolved.Values, err
 }
 
-func (s *SecretResolver) ResolveSecretReferencesSnapshot(ctx context.Context, workspaceID string, references map[string]string) (resolvedProviderSecrets, error) {
+func (s *SecretResolver) ResolveSecretReferencesSnapshot(ctx context.Context, tenantID string, references map[string]string) (resolvedProviderSecrets, error) {
 	resolved := resolvedProviderSecrets{Values: make(map[string]string, len(references)), Versions: make(map[string]providerSecretVersion, len(references))}
 	oauthApplications := map[string]oauthApplicationCredentials{}
-	workspaceID = strings.TrimSpace(workspaceID)
+	tenantID = strings.TrimSpace(tenantID)
 	for name, reference := range references {
 		if err := ctx.Err(); err != nil {
 			return resolvedProviderSecrets{}, err
@@ -230,7 +230,7 @@ func (s *SecretResolver) ResolveSecretReferencesSnapshot(ctx context.Context, wo
 			} else {
 				credentials, found := oauthApplications[applicationKey]
 				if !found {
-					credentials, err = s.resolveOAuthApplicationCredentials(ctx, workspaceID, applicationKey)
+					credentials, err = s.resolveOAuthApplicationCredentials(ctx, tenantID, applicationKey)
 					if err == nil {
 						oauthApplications[applicationKey] = credentials
 					}
@@ -244,7 +244,7 @@ func (s *SecretResolver) ResolveSecretReferencesSnapshot(ctx context.Context, wo
 				}
 			}
 		} else {
-			value, version, err = s.resolveReferenceSnapshot(ctx, workspaceID, reference)
+			value, version, err = s.resolveReferenceSnapshot(ctx, tenantID, reference)
 		}
 		if err != nil {
 			return resolvedProviderSecrets{}, fmt.Errorf("resolve Integration provider secret %q: %w", name, err)
@@ -257,12 +257,12 @@ func (s *SecretResolver) ResolveSecretReferencesSnapshot(ctx context.Context, wo
 	return resolved, nil
 }
 
-func (s *SecretResolver) resolveReference(ctx context.Context, workspaceID, reference string) (string, error) {
-	value, _, err := s.resolveReferenceSnapshot(ctx, workspaceID, reference)
+func (s *SecretResolver) resolveReference(ctx context.Context, tenantID, reference string) (string, error) {
+	value, _, err := s.resolveReferenceSnapshot(ctx, tenantID, reference)
 	return value, err
 }
 
-func (s *SecretResolver) resolveReferenceSnapshot(ctx context.Context, workspaceID, reference string) (string, *providerSecretVersion, error) {
+func (s *SecretResolver) resolveReferenceSnapshot(ctx context.Context, tenantID, reference string) (string, *providerSecretVersion, error) {
 	if strings.HasPrefix(reference, "env:") {
 		value, err := environmentSecret(reference)
 		return value, nil, err
@@ -271,7 +271,7 @@ func (s *SecretResolver) resolveReferenceSnapshot(ctx context.Context, workspace
 		if applicationKey == "" {
 			return "", nil, fmt.Errorf("OAuth application credential reference is invalid")
 		}
-		credentials, err := s.resolveOAuthApplicationCredentials(ctx, workspaceID, applicationKey)
+		credentials, err := s.resolveOAuthApplicationCredentials(ctx, tenantID, applicationKey)
 		if err != nil {
 			return "", nil, err
 		}
@@ -284,7 +284,7 @@ func (s *SecretResolver) resolveReferenceSnapshot(ctx context.Context, workspace
 		return "", nil, fmt.Errorf("secret reference is invalid")
 	}
 	secretKey := strings.TrimSpace(strings.TrimPrefix(reference, "secret:"))
-	queryValue, args, err := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns("status", "value_ref", "expires_at", "fingerprint", "updated_at").Where(query.And(query.Equal("workspace_id", workspaceID), query.Equal("credential_type", "secret"), query.Equal("secret_key", secretKey))).Build()
+	queryValue, args, err := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns("status", "value_ref", "expires_at", "fingerprint", "updated_at").Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("credential_type", "secret"), query.Equal("secret_key", secretKey))).Build()
 	if err != nil {
 		return "", nil, err
 	}
@@ -309,7 +309,7 @@ func (s *SecretResolver) resolveReferenceSnapshot(ctx context.Context, workspace
 	if !strings.HasPrefix(valueRef.String, "material:") {
 		return "", nil, fmt.Errorf("secret %q has no material", secretKey)
 	}
-	materialQuery, materialArgs, err := query.NewSelectBuilder(s.dialect, "_integration_secret_materials").Columns("ciphertext").Where(query.And(query.Equal("workspace_id", workspaceID), query.Equal("secret_key", secretKey))).Build()
+	materialQuery, materialArgs, err := query.NewSelectBuilder(s.dialect, "_integration_secret_materials").Columns("ciphertext").Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("secret_key", secretKey))).Build()
 	if err != nil {
 		return "", nil, err
 	}
@@ -317,18 +317,18 @@ func (s *SecretResolver) resolveReferenceSnapshot(ctx context.Context, workspace
 	if err := s.database.QueryRowContext(ctx, materialQuery, materialArgs...).Scan(&ciphertext); err != nil {
 		return "", nil, err
 	}
-	value, err := s.cipher.DecryptSecretMaterial(ctx, workspaceID, secretKey, ciphertext)
+	value, err := s.cipher.DecryptSecretMaterial(ctx, tenantID, secretKey, ciphertext)
 	if err != nil {
 		return "", nil, err
 	}
 	return value, &providerSecretVersion{SecretKey: secretKey, Fingerprint: fingerprint.String, UpdatedAt: timestampString(updatedAt)}, nil
 }
 
-func (s *SecretResolver) resolveOAuthApplicationCredentials(ctx context.Context, workspaceID, applicationKey string) (oauthApplicationCredentials, error) {
-	if workspaceID == "" || applicationKey == "" || s.cipher == nil {
+func (s *SecretResolver) resolveOAuthApplicationCredentials(ctx context.Context, tenantID, applicationKey string) (oauthApplicationCredentials, error) {
+	if tenantID == "" || applicationKey == "" || s.cipher == nil {
 		return oauthApplicationCredentials{}, fmt.Errorf("OAuth application credentials are unavailable")
 	}
-	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_oauth_applications").Columns("application_json", "client_ciphertext").Where(query.And(query.Equal("workspace_id", workspaceID), query.Equal("application_key", applicationKey))).Limit(1).Build()
+	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_oauth_applications").Columns("application_json", "client_ciphertext").Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("application_key", applicationKey))).Limit(1).Build()
 	if err != nil {
 		return oauthApplicationCredentials{}, err
 	}
@@ -347,7 +347,7 @@ func (s *SecretResolver) resolveOAuthApplicationCredentials(ctx context.Context,
 	if !application.Configured || application.ClientID == "" || ciphertext == "" {
 		return oauthApplicationCredentials{}, fmt.Errorf("OAuth application credentials are unavailable")
 	}
-	clientSecret, err := s.cipher.DecryptSecretMaterial(ctx, workspaceID, "oauth_application_"+applicationKey, ciphertext)
+	clientSecret, err := s.cipher.DecryptSecretMaterial(ctx, tenantID, "oauth_application_"+applicationKey, ciphertext)
 	if err != nil || clientSecret == "" {
 		return oauthApplicationCredentials{}, fmt.Errorf("OAuth application credentials are unavailable")
 	}

@@ -23,7 +23,7 @@ import (
 
 const (
 	providerCapacityAcceptanceEnv = "INTEGRATION_PROVIDER_CAPACITY_ACCEPTANCE"
-	providerCapacityWorkspaces    = 1000
+	providerCapacityTenants       = 1000
 	providerCapacityDefaultBatch  = 25
 	providerCapacityWorkerBatch   = 500
 	providerCapacityReadWorkers   = 16
@@ -44,8 +44,8 @@ type providerCapacityPlan struct {
 	requiredRatePerMinute int64
 	requiredConcurrency   int
 	requiredProcesses     int
-	accountsPerWorkspace  int64
-	requiredWorkspaces    int64
+	accountsPerTenant     int64
+	requiredTenants       int64
 }
 
 func (m providerCapacityModel) plan() providerCapacityPlan {
@@ -54,15 +54,15 @@ func (m providerCapacityModel) plan() providerCapacityPlan {
 	requiredConcurrency := int(math.Ceil(tasksPerSecond * m.providerLatencyP95.Seconds() / m.targetUtilization))
 	processConcurrency := min(ProviderTaskExecutionConcurrency, providerCapacityDefaultBatch)
 	requiredProcesses := int(math.Ceil(float64(requiredConcurrency) / float64(processConcurrency)))
-	workspaceRate := float64(providerWorkspaceRatePerMinute) * m.targetUtilization
-	accountsPerWorkspace := int64(math.Floor(workspaceRate * 60 / m.executionsPerAccountPerHour))
+	tenantRate := float64(providerTenantRatePerMinute) * m.targetUtilization
+	accountsPerTenant := int64(math.Floor(tenantRate * 60 / m.executionsPerAccountPerHour))
 	return providerCapacityPlan{
 		tasksPerSecond:        tasksPerSecond,
 		requiredRatePerMinute: requiredRatePerMinute,
 		requiredConcurrency:   requiredConcurrency,
 		requiredProcesses:     requiredProcesses,
-		accountsPerWorkspace:  accountsPerWorkspace,
-		requiredWorkspaces:    int64(math.Ceil(float64(m.accounts) / float64(accountsPerWorkspace))),
+		accountsPerTenant:     accountsPerTenant,
+		requiredTenants:       int64(math.Ceil(float64(m.accounts) / float64(accountsPerTenant))),
 	}
 }
 
@@ -79,10 +79,10 @@ func TestProviderAccountCapacityModelCovers10kAnd100kBaseline(t *testing.T) {
 		if plan.requiredRatePerMinute > providerGlobalRatePerMinute || plan.requiredRatePerMinute > providerKindRatePerMinute {
 			t.Fatalf("%d-account baseline needs %d task admissions/minute, global=%d provider=%d", accounts, plan.requiredRatePerMinute, providerGlobalRatePerMinute, providerKindRatePerMinute)
 		}
-		if plan.requiredConcurrency <= 0 || plan.requiredProcesses <= 0 || plan.accountsPerWorkspace <= 0 || plan.requiredWorkspaces <= 0 {
+		if plan.requiredConcurrency <= 0 || plan.requiredProcesses <= 0 || plan.accountsPerTenant <= 0 || plan.requiredTenants <= 0 {
 			t.Fatalf("%d-account plan is invalid: %+v", accounts, plan)
 		}
-		t.Logf("accounts=%d tasks/s=%.2f rate/min=%d concurrency=%d processes=%d accounts/workspace=%d workspaces=%d", accounts, plan.tasksPerSecond, plan.requiredRatePerMinute, plan.requiredConcurrency, plan.requiredProcesses, plan.accountsPerWorkspace, plan.requiredWorkspaces)
+		t.Logf("accounts=%d tasks/s=%.2f rate/min=%d concurrency=%d processes=%d accounts/tenant=%d tenants=%d", accounts, plan.tasksPerSecond, plan.requiredRatePerMinute, plan.requiredConcurrency, plan.requiredProcesses, plan.accountsPerTenant, plan.requiredTenants)
 	}
 }
 
@@ -212,17 +212,17 @@ func runProviderCapacityReadPressure(t *testing.T, store *ManagementStore, worke
 			<-start
 			for operation := range providerCapacityReadOps {
 				index := (reader*providerCapacityReadOps + operation) * 7919 % accounts
-				workspaceID := fmt.Sprintf("workspace-%04d", index%providerCapacityWorkspaces)
+				tenantID := fmt.Sprintf("tenant-%04d", index%providerCapacityTenants)
 				userID := fmt.Sprintf("user-%06d", index)
-				subject := integrationsdk.ConnectionAccountSubject{WorkspaceID: workspaceID, UserID: userID, Access: integrationsdk.ConnectionAccountAccess{Personal: true}}
+				subject := integrationsdk.ConnectionAccountSubject{TenantID: tenantID, UserID: userID, Access: integrationsdk.ConnectionAccountAccess{Personal: true}}
 				started := time.Now()
 				access := integrationmodel.WithAccessScope(t.Context(), integrationmodel.AccessScope{
-					WorkspaceID: workspaceID, PermissionKey: "integration.connection_accounts.capacity", ActorID: userID, AllowedUserIDs: []string{userID},
+					TenantID: tenantID, PermissionKey: "integration.connection_accounts.capacity", ActorID: userID, AllowedUserIDs: []string{userID},
 				})
 				values, err := store.ListConnectionAccounts(access, subject)
 				reads.observe(started)
 				if err != nil || len(values) != 1 || values[0].OwnerUserID != userID || len(values[0].Background) != 1 {
-					errors <- fmt.Errorf("owner list workspace=%s user=%s values=%d err=%v", workspaceID, userID, len(values), err)
+					errors <- fmt.Errorf("owner list tenant=%s user=%s values=%d err=%v", tenantID, userID, len(values), err)
 					return
 				}
 			}
@@ -244,11 +244,11 @@ func runProviderCapacityReadPressure(t *testing.T, store *ManagementStore, worke
 				}
 				seen := make(map[string]struct{}, len(values))
 				for _, value := range values {
-					if _, duplicate := seen[value.workspaceID]; duplicate {
-						errors <- fmt.Errorf("fair selection repeated workspace %q", value.workspaceID)
+					if _, duplicate := seen[value.tenantID]; duplicate {
+						errors <- fmt.Errorf("fair selection repeated tenant %q", value.tenantID)
 						return
 					}
-					seen[value.workspaceID] = struct{}{}
+					seen[value.tenantID] = struct{}{}
 				}
 			}
 		}()
@@ -272,32 +272,32 @@ func seedProviderCapacityAcceptance(t *testing.T, database *sql.DB, accounts int
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	connectionInsert, err := tx.PrepareContext(t.Context(), `INSERT INTO _integration_connections (id,connection_key,workspace_id,connector_key,provider_key,status,config_json,secret_refs_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+	connectionInsert, err := tx.PrepareContext(t.Context(), `INSERT INTO _integration_connections (id,connection_key,tenant_id,connector_key,provider_key,status,config_json,secret_refs_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer connectionInsert.Close()
-	accountInsert, err := tx.PrepareContext(t.Context(), `INSERT INTO _integration_connection_accounts (id,workspace_id,connection_key,scope,owner_user_id,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)`)
+	accountInsert, err := tx.PrepareContext(t.Context(), `INSERT INTO _integration_connection_accounts (id,tenant_id,connection_key,scope,owner_user_id,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer accountInsert.Close()
-	runInsert, err := tx.PrepareContext(t.Context(), `INSERT INTO _integration_provider_runs (id,workspace_id,run_kind,run_key,connector_key,provider_key,connection_key,task_key,state_version,operation_key,contract_sha256,payload_json,status,last_error_code,attempt_count,due_at,lease_owner,lease_expires_at,fencing_token,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	runInsert, err := tx.PrepareContext(t.Context(), `INSERT INTO _integration_provider_runs (id,tenant_id,run_kind,run_key,connector_key,provider_key,connection_key,task_key,state_version,operation_key,contract_sha256,payload_json,status,last_error_code,attempt_count,due_at,lease_owner,lease_expires_at,fencing_token,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer runInsert.Close()
 	for index := range accounts {
-		workspaceID := fmt.Sprintf("workspace-%04d", index%providerCapacityWorkspaces)
+		tenantID := fmt.Sprintf("tenant-%04d", index%providerCapacityTenants)
 		connectionKey := fmt.Sprintf("connection-%06d", index)
 		userID := fmt.Sprintf("user-%06d", index)
-		if _, err = connectionInsert.ExecContext(t.Context(), "connection-row-"+connectionKey, connectionKey, workspaceID, "email", "capacity_acceptance", "active", `{}`, `{}`, now, now); err != nil {
+		if _, err = connectionInsert.ExecContext(t.Context(), "connection-row-"+connectionKey, connectionKey, tenantID, "email", "capacity_acceptance", "active", `{}`, `{}`, now, now); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = accountInsert.ExecContext(t.Context(), "account-row-"+connectionKey, workspaceID, connectionKey, "personal", userID, "capacity", now, now); err != nil {
+		if _, err = accountInsert.ExecContext(t.Context(), "account-row-"+connectionKey, tenantID, connectionKey, "personal", userID, "capacity", now, now); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = runInsert.ExecContext(t.Context(), "run-row-"+connectionKey, workspaceID, providerRunKindState, "mail_sync", "email", "capacity_acceptance", connectionKey, "mail_sync", 1, "", "", `{}`, "ready", "", 0, now, "", int64(0), 0, now, now); err != nil {
+		if _, err = runInsert.ExecContext(t.Context(), "run-row-"+connectionKey, tenantID, providerRunKindState, "mail_sync", "email", "capacity_acceptance", connectionKey, "mail_sync", 1, "", "", `{}`, "ready", "", 0, now, "", int64(0), 0, now, now); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -15,17 +15,17 @@ import (
 	"github.com/domainry/domainry-orm/query"
 )
 
-func (s *ManagementStore) ListAPIKeys(ctx context.Context, workspaceID string) ([]integrationsdk.APIKey, error) {
-	workspaceID, err := requiredOwnerValue("workspace ID", workspaceID)
+func (s *ManagementStore) ListAPIKeys(ctx context.Context, tenantID string) ([]integrationsdk.APIKey, error) {
+	tenantID, err := requiredOwnerValue("tenant ID", tenantID)
 	if err != nil {
 		return nil, err
 	}
-	where, err := scopedWhere(ctx, workspaceID, "", "")
+	where, err := scopedWhere(ctx, tenantID, "", "")
 	if err != nil {
 		return nil, err
 	}
 	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns(
-		"secret_key", "workspace_id", "name", "display_prefix", "actor_id", "role_key", "scopes_json", "status", "expires_at", "last_used_at", "created_by", "created_at", "updated_at", "disabled_at",
+		"secret_key", "tenant_id", "name", "display_prefix", "actor_id", "role_key", "scopes_json", "status", "expires_at", "last_used_at", "created_by", "created_at", "updated_at", "disabled_at",
 	).Where(query.And(where, query.Equal("credential_type", "api_key"))).OrderBy(query.Ascending("secret_key")).Build()
 	if err != nil {
 		return nil, err
@@ -51,7 +51,7 @@ func scanAPIKey(row rowScanner) (integrationsdk.APIKey, error) {
 	var name, createdBy sql.NullString
 	var expiresAt, lastUsedAt, createdAt, updatedAt, disabledAt int64
 	var scopesJSON string
-	if err := row.Scan(&value.Key, &value.WorkspaceID, &name, &value.TokenPrefix, &value.ActorID, &value.RoleKey, &scopesJSON, &value.Status, &expiresAt, &lastUsedAt, &createdBy, &createdAt, &updatedAt, &disabledAt); err != nil {
+	if err := row.Scan(&value.Key, &value.TenantID, &name, &value.TokenPrefix, &value.ActorID, &value.RoleKey, &scopesJSON, &value.Status, &expiresAt, &lastUsedAt, &createdBy, &createdAt, &updatedAt, &disabledAt); err != nil {
 		return value, err
 	}
 	value.Name, value.CreatedBy = name.String, createdBy.String
@@ -62,13 +62,13 @@ func scanAPIKey(row rowScanner) (integrationsdk.APIKey, error) {
 	return value, nil
 }
 
-func (s *ManagementStore) getAPIKey(ctx context.Context, workspaceID, key string) (integrationsdk.APIKey, error) {
-	where, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "", "", query.Equal("credential_type", "api_key"), query.Equal("secret_key", strings.TrimSpace(key)))
+func (s *ManagementStore) getAPIKey(ctx context.Context, tenantID, key string) (integrationsdk.APIKey, error) {
+	where, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "", "", query.Equal("credential_type", "api_key"), query.Equal("secret_key", strings.TrimSpace(key)))
 	if err != nil {
 		return integrationsdk.APIKey{}, err
 	}
 	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns(
-		"secret_key", "workspace_id", "name", "display_prefix", "actor_id", "role_key", "scopes_json", "status", "expires_at", "last_used_at", "created_by", "created_at", "updated_at", "disabled_at",
+		"secret_key", "tenant_id", "name", "display_prefix", "actor_id", "role_key", "scopes_json", "status", "expires_at", "last_used_at", "created_by", "created_at", "updated_at", "disabled_at",
 	).Where(where).Limit(1).Build()
 	if err != nil {
 		return integrationsdk.APIKey{}, err
@@ -115,23 +115,23 @@ func normalizeAPIKeyScopes(values []string) ([]string, error) {
 	return result, nil
 }
 
-func (s *ManagementStore) CreateAPIKey(ctx context.Context, workspaceID, actorID string, input integrationsdk.APIKeyInput) (integrationsdk.APIKeyCredential, error) {
-	if err := requireAllDataScope(ctx, strings.TrimSpace(workspaceID)); err != nil {
+func (s *ManagementStore) CreateAPIKey(ctx context.Context, tenantID, actorID string, input integrationsdk.APIKeyInput) (integrationsdk.APIKeyCredential, error) {
+	if err := requireAllDataScope(ctx, strings.TrimSpace(tenantID)); err != nil {
 		return integrationsdk.APIKeyCredential{}, err
 	}
 	if s.transactions != nil {
 		var value integrationsdk.APIKeyCredential
 		err := s.withTransaction(ctx, func(store *ManagementStore) error {
 			var operationErr error
-			value, operationErr = store.CreateAPIKey(ctx, workspaceID, actorID, input)
+			value, operationErr = store.CreateAPIKey(ctx, tenantID, actorID, input)
 			return operationErr
 		})
 		return value, err
 	}
-	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, workspaceID, subjectFenceReference{"subject", "", input.ActorID}); err != nil {
+	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, tenantID, subjectFenceReference{"subject", "", input.ActorID}); err != nil {
 		return integrationsdk.APIKeyCredential{}, err
 	}
-	workspaceID, err := requiredOwnerValue("workspace ID", workspaceID)
+	tenantID, err := requiredOwnerValue("tenant ID", tenantID)
 	if err != nil {
 		return integrationsdk.APIKeyCredential{}, err
 	}
@@ -162,40 +162,40 @@ func (s *ManagementStore) CreateAPIKey(ctx context.Context, workspaceID, actorID
 		prefix = prefix[:12]
 	}
 	statement, args, err := query.NewInsertBuilder(s.dialect, "_integration_secrets").Columns(
-		"secret_key", "workspace_id", "credential_type", "kind", "status", "name", "description", "value_ref", "fingerprint", "display_prefix", "lookup_hash", "actor_id", "role_key", "scopes_json", "created_by", "created_at", "updated_at", "disabled_at", "expires_at", "rotated_at", "revoked_at", "last_used_at", "last_tested_at", "last_test_status", "last_test_error",
-	).Values(key, workspaceID, "api_key", "api_key", "active", input.Name, nil, nil, nil, prefix, tokenHash, input.ActorID, input.RoleKey, scopesJSON, actorID, timestampMillis(now), timestampMillis(now), int64(0), timestampMillis(input.ExpiresAt), int64(0), int64(0), int64(0), int64(0), "", "").Build()
+		"secret_key", "tenant_id", "credential_type", "kind", "status", "name", "description", "value_ref", "fingerprint", "display_prefix", "lookup_hash", "actor_id", "role_key", "scopes_json", "created_by", "created_at", "updated_at", "disabled_at", "expires_at", "rotated_at", "revoked_at", "last_used_at", "last_tested_at", "last_test_status", "last_test_error",
+	).Values(key, tenantID, "api_key", "api_key", "active", input.Name, nil, nil, nil, prefix, tokenHash, input.ActorID, input.RoleKey, scopesJSON, actorID, timestampMillis(now), timestampMillis(now), int64(0), timestampMillis(input.ExpiresAt), int64(0), int64(0), int64(0), int64(0), "", "").Build()
 	if err != nil {
 		return integrationsdk.APIKeyCredential{}, err
 	}
 	if _, err := s.database.ExecContext(ctx, statement, args...); err != nil {
 		return integrationsdk.APIKeyCredential{}, fmt.Errorf("create Integration API key: %w", err)
 	}
-	value, err := s.getAPIKey(ctx, workspaceID, key)
+	value, err := s.getAPIKey(ctx, tenantID, key)
 	return integrationsdk.APIKeyCredential{APIKey: value, Token: token}, err
 }
 
-func (s *ManagementStore) DisableAPIKey(ctx context.Context, workspaceID, key, _ string) (integrationsdk.APIKey, error) {
-	if err := requireAllDataScope(ctx, strings.TrimSpace(workspaceID)); err != nil {
+func (s *ManagementStore) DisableAPIKey(ctx context.Context, tenantID, key, _ string) (integrationsdk.APIKey, error) {
+	if err := requireAllDataScope(ctx, strings.TrimSpace(tenantID)); err != nil {
 		return integrationsdk.APIKey{}, err
 	}
 	if s.transactions != nil {
 		var value integrationsdk.APIKey
 		err := s.withTransaction(ctx, func(store *ManagementStore) error {
 			var operationErr error
-			value, operationErr = store.DisableAPIKey(ctx, workspaceID, key, "")
+			value, operationErr = store.DisableAPIKey(ctx, tenantID, key, "")
 			return operationErr
 		})
 		return value, err
 	}
-	if _, err := s.getAPIKey(ctx, workspaceID, key); err != nil {
+	if _, err := s.getAPIKey(ctx, tenantID, key); err != nil {
 		return integrationsdk.APIKey{}, err
 	}
 	now := ownerNow()
-	where, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "", "", query.Equal("credential_type", "api_key"), query.Equal("secret_key", strings.TrimSpace(key)))
+	where, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "", "", query.Equal("credential_type", "api_key"), query.Equal("secret_key", strings.TrimSpace(key)))
 	if err != nil {
 		return integrationsdk.APIKey{}, err
 	}
-	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_secrets").Set("status", "disabled").Set("disabled_at", timestampMillis(now)).Set("updated_at", timestampMillis(now)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, strings.TrimSpace(workspaceID), "_integration_secrets", ownerID("api_key_", workspaceID, key)), where)).Build()
+	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_secrets").Set("status", "disabled").Set("disabled_at", timestampMillis(now)).Set("updated_at", timestampMillis(now)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, strings.TrimSpace(tenantID), "_integration_secrets", ownerID("api_key_", tenantID, key)), where)).Build()
 	if err != nil {
 		return integrationsdk.APIKey{}, err
 	}
@@ -206,23 +206,23 @@ func (s *ManagementStore) DisableAPIKey(ctx context.Context, workspaceID, key, _
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return integrationsdk.APIKey{}, fmt.Errorf("Integration API key %q was not found", key)
 	}
-	return s.getAPIKey(ctx, workspaceID, key)
+	return s.getAPIKey(ctx, tenantID, key)
 }
 
-func (s *ManagementStore) RotateAPIKey(ctx context.Context, workspaceID, key, _ string) (integrationsdk.APIKeyCredential, error) {
-	if err := requireAllDataScope(ctx, strings.TrimSpace(workspaceID)); err != nil {
+func (s *ManagementStore) RotateAPIKey(ctx context.Context, tenantID, key, _ string) (integrationsdk.APIKeyCredential, error) {
+	if err := requireAllDataScope(ctx, strings.TrimSpace(tenantID)); err != nil {
 		return integrationsdk.APIKeyCredential{}, err
 	}
 	if s.transactions != nil {
 		var value integrationsdk.APIKeyCredential
 		err := s.withTransaction(ctx, func(store *ManagementStore) error {
 			var operationErr error
-			value, operationErr = store.RotateAPIKey(ctx, workspaceID, key, "")
+			value, operationErr = store.RotateAPIKey(ctx, tenantID, key, "")
 			return operationErr
 		})
 		return value, err
 	}
-	current, err := s.getAPIKey(ctx, workspaceID, key)
+	current, err := s.getAPIKey(ctx, tenantID, key)
 	if err != nil {
 		return integrationsdk.APIKeyCredential{}, err
 	}
@@ -235,11 +235,11 @@ func (s *ManagementStore) RotateAPIKey(ctx context.Context, workspaceID, key, _ 
 		prefix = prefix[:12]
 	}
 	now := ownerNow()
-	where, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "", "", query.Equal("credential_type", "api_key"), query.Equal("secret_key", strings.TrimSpace(key)))
+	where, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "", "", query.Equal("credential_type", "api_key"), query.Equal("secret_key", strings.TrimSpace(key)))
 	if err != nil {
 		return integrationsdk.APIKeyCredential{}, err
 	}
-	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_secrets").Set("display_prefix", prefix).Set("lookup_hash", tokenHash).Set("status", "active").Set("disabled_at", int64(0)).Set("rotated_at", timestampMillis(now)).Set("updated_at", timestampMillis(now)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, strings.TrimSpace(workspaceID), "_integration_secrets", ownerID("api_key_", workspaceID, key)), where)).Build()
+	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_secrets").Set("display_prefix", prefix).Set("lookup_hash", tokenHash).Set("status", "active").Set("disabled_at", int64(0)).Set("rotated_at", timestampMillis(now)).Set("updated_at", timestampMillis(now)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, strings.TrimSpace(tenantID), "_integration_secrets", ownerID("api_key_", tenantID, key)), where)).Build()
 	if err != nil {
 		return integrationsdk.APIKeyCredential{}, err
 	}
@@ -254,22 +254,22 @@ func (s *ManagementStore) RotateAPIKey(ctx context.Context, workspaceID, key, _ 
 // It deliberately does not turn the stored actor/role into Runtime authority:
 // Runtime must resolve that Identity again and intersect its current bundle
 // with APIKey.Scopes before serving a request.
-func (s *ManagementStore) AuthenticateAPIKey(ctx context.Context, token, workspaceID string) (integrationsdk.APIKey, error) {
-	workspaceID = strings.TrimSpace(workspaceID)
+func (s *ManagementStore) AuthenticateAPIKey(ctx context.Context, token, tenantID string) (integrationsdk.APIKey, error) {
+	tenantID = strings.TrimSpace(tenantID)
 	token = strings.TrimSpace(token)
-	if workspaceID == "" || token == "" || len(token) > 512 || !strings.HasPrefix(token, "itg_") {
+	if tenantID == "" || token == "" || len(token) > 512 || !strings.HasPrefix(token, "itg_") {
 		return integrationsdk.APIKey{}, integrationsdk.ErrAPIKeyInvalid
 	}
 	digest := sha256.Sum256([]byte(token))
 	lookupHash := hex.EncodeToString(digest[:])
-	where, err := scopedWhere(ctx, workspaceID, "", "",
+	where, err := scopedWhere(ctx, tenantID, "", "",
 		query.Equal("credential_type", "api_key"), query.Equal("lookup_hash", lookupHash), query.Equal("status", "active"),
 	)
 	if err != nil {
 		return integrationsdk.APIKey{}, err
 	}
 	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_secrets").Columns(
-		"secret_key", "workspace_id", "name", "display_prefix", "actor_id", "role_key", "scopes_json", "status", "expires_at", "last_used_at", "created_by", "created_at", "updated_at", "disabled_at",
+		"secret_key", "tenant_id", "name", "display_prefix", "actor_id", "role_key", "scopes_json", "status", "expires_at", "last_used_at", "created_by", "created_at", "updated_at", "disabled_at",
 	).Where(where).Limit(1).Build()
 	if err != nil {
 		return integrationsdk.APIKey{}, err
@@ -281,7 +281,7 @@ func (s *ManagementStore) AuthenticateAPIKey(ctx context.Context, token, workspa
 	if err != nil {
 		return integrationsdk.APIKey{}, err
 	}
-	if value.WorkspaceID != workspaceID || value.Status != "active" {
+	if value.TenantID != tenantID || value.Status != "active" {
 		return integrationsdk.APIKey{}, integrationsdk.ErrAPIKeyInvalid
 	}
 	if value.ExpiresAt != "" {

@@ -39,20 +39,20 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 	}
 	request = freezeProviderContentRequest(request)
 	if request.Source.RecordID != "" {
-		if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, request.WorkspaceID, subjectFenceReference{"resource", request.Source.ObjectKey, request.Source.RecordID}); err != nil {
+		if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, request.TenantID, subjectFenceReference{"resource", request.Source.ObjectKey, request.Source.RecordID}); err != nil {
 			return integrationmodel.ProviderCallResult{}, err
 		}
 	}
 	if request.ActorID != "" {
-		if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, request.WorkspaceID, subjectFenceReference{"subject", "", request.ActorID}); err != nil {
+		if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, request.TenantID, subjectFenceReference{"subject", "", request.ActorID}); err != nil {
 			return integrationmodel.ProviderCallResult{}, err
 		}
 	}
-	invocationID, err := operationInvocationID(request.WorkspaceID, request.RequestID)
+	invocationID, err := operationInvocationID(request.TenantID, request.RequestID)
 	if err != nil {
 		return integrationmodel.ProviderCallResult{}, err
 	}
-	if current, err := s.GetInvocation(ctx, request.WorkspaceID, invocationID); err == nil {
+	if current, err := s.GetInvocation(ctx, request.TenantID, invocationID); err == nil {
 		if !sameGuardedProviderRequest(request, current) {
 			return integrationmodel.ProviderCallResult{}, fmt.Errorf("Integration guarded invocation identity conflicts")
 		}
@@ -63,7 +63,7 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 			return integrationmodel.ProviderCallResult{Invocation: current, Response: invocationResponse(current.Metadata)}, nil
 		}
 	}
-	connection, err := s.delivery.connection(ctx, integrationmodel.DeliveryRequest{WorkspaceID: request.WorkspaceID, ConnectorKey: request.ConnectorKey, ConnectionKey: request.ConnectionKey})
+	connection, err := s.delivery.connection(ctx, integrationmodel.DeliveryRequest{TenantID: request.TenantID, ConnectorKey: request.ConnectorKey, ConnectionKey: request.ConnectionKey})
 	if err != nil {
 		return integrationmodel.ProviderCallResult{}, err
 	}
@@ -86,33 +86,33 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 			return integrationmodel.ProviderCallResult{}, fmt.Errorf("Integration account read target changed before execution")
 		}
 	}
-	resolvedSecrets, err := s.delivery.resolveProviderSecrets(ctx, request.WorkspaceID, connection.SecretRefs)
+	resolvedSecrets, err := s.delivery.resolveProviderSecrets(ctx, request.TenantID, connection.SecretRefs)
 	if err != nil {
 		return integrationmodel.ProviderCallResult{}, err
 	}
 	if request.ExpectedConnection != nil {
-		current, err := s.delivery.connection(ctx, integrationmodel.DeliveryRequest{WorkspaceID: request.WorkspaceID, ConnectorKey: request.ConnectorKey, ConnectionKey: request.ConnectionKey})
+		current, err := s.delivery.connection(ctx, integrationmodel.DeliveryRequest{TenantID: request.TenantID, ConnectorKey: request.ConnectorKey, ConnectionKey: request.ConnectionKey})
 		if err != nil || !providerTargetMatches(request.ExpectedConnection, current, operation) {
 			return integrationmodel.ProviderCallResult{}, fmt.Errorf("Integration provider target changed during preparation")
 		}
 	}
-	deliveryRequest := integrationmodel.DeliveryRequest{MessageID: request.RequestID, DeduplicationKey: request.RequestID, WorkspaceID: request.WorkspaceID, ConnectorKey: request.ConnectorKey, ConnectionKey: request.ConnectionKey, Operation: request.Operation, Payload: request.Payload}
+	deliveryRequest := integrationmodel.DeliveryRequest{MessageID: request.RequestID, DeduplicationKey: request.RequestID, TenantID: request.TenantID, ConnectorKey: request.ConnectorKey, ConnectionKey: request.ConnectionKey, Operation: request.Operation, Payload: request.Payload}
 	if err := s.prepareProviderInvocation(ctx, invocationID, deliveryRequest, connection, request); err != nil {
 		return integrationmodel.ProviderCallResult{}, err
 	}
 	started := time.Now()
 	callRequest := connector.CallRequest{
 		ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, OperationKey: request.Operation,
-		ContractSHA256: operation.ContractSHA256, Mode: operation.Mode, Connection: connector.Connection{Key: connection.Key, WorkspaceID: connection.WorkspaceID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Name: "", Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs},
+		ContractSHA256: operation.ContractSHA256, Mode: operation.Mode, Connection: connector.Connection{Key: connection.Key, TenantID: connection.TenantID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Name: "", Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs},
 		Payload: request.Payload, RequestRef: request.RequestID, Secrets: resolvedSecrets.Values,
-		Principal: connector.Principal{UserID: request.ActorID, RoleKey: request.RoleKey, WorkspaceID: request.WorkspaceID, RequestID: request.RequestID, IsAuthenticated: strings.TrimSpace(request.ActorID) != ""},
+		Principal: connector.Principal{UserID: request.ActorID, RoleKey: request.RoleKey, TenantID: request.TenantID, RequestID: request.RequestID, IsAuthenticated: strings.TrimSpace(request.ActorID) != ""},
 	}
 	if content := request.Content; content != nil {
 		callRequest.Content, callRequest.ContentLength = bytes.NewReader(content.Data), int64(len(content.Data))
 		callRequest.ContentSHA256, callRequest.ContentType = content.SHA256, content.ContentType
 	}
 	result, callErr := provider.Call(ctx, callRequest)
-	callErr = s.delivery.persistProviderSecretUpdates(ctx, request.WorkspaceID, connection.SecretRefs, resolvedSecrets.Versions, result.SecretUpdates, callErr)
+	callErr = s.delivery.persistProviderSecretUpdates(ctx, request.TenantID, connection.SecretRefs, resolvedSecrets.Versions, result.SecretUpdates, callErr)
 	status, errorText := "succeeded", ""
 	if callErr != nil {
 		status, errorText = "failed", callErr.Error()
@@ -134,7 +134,7 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 	}
 	metadata, _ := json.Marshal(metadataValue)
 	completedAt := time.Now().UTC()
-	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_invocations").Set("status", status).Set("duration_ms", time.Since(started).Milliseconds()).Set("response_ref", responseRef).Set("error", errorText).Set("metadata_json", string(metadata)).Set("updated_at", completedAt.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, request.WorkspaceID, "_integration_invocations", invocationID), query.And(query.Equal("workspace_id", request.WorkspaceID), query.Equal("invocation_id", invocationID)))).Build()
+	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_invocations").Set("status", status).Set("duration_ms", time.Since(started).Milliseconds()).Set("response_ref", responseRef).Set("error", errorText).Set("metadata_json", string(metadata)).Set("updated_at", completedAt.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, request.TenantID, "_integration_invocations", invocationID), query.And(query.Equal("tenant_id", request.TenantID), query.Equal("invocation_id", invocationID)))).Build()
 	if err != nil {
 		return integrationmodel.ProviderCallResult{}, err
 	}
@@ -172,7 +172,7 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 	if err := tx.Commit(); err != nil {
 		return integrationmodel.ProviderCallResult{}, err
 	}
-	invocation, readErr := s.GetInvocation(ctx, request.WorkspaceID, invocationID)
+	invocation, readErr := s.GetInvocation(ctx, request.TenantID, invocationID)
 	if readErr != nil {
 		return integrationmodel.ProviderCallResult{}, readErr
 	}
@@ -213,10 +213,10 @@ func sensitiveInvocationMetadata(request integrationmodel.ProviderCallRequest) m
 }
 
 func (s *OperationsStore) ListInvocations(ctx context.Context, filter integrationmodel.InvocationQuery) ([]integrationmodel.Invocation, error) {
-	if strings.TrimSpace(filter.WorkspaceID) == "" {
-		return nil, fmt.Errorf("Integration invocation workspace is required")
+	if strings.TrimSpace(filter.TenantID) == "" {
+		return nil, fmt.Errorf("Integration invocation tenant is required")
 	}
-	where, err := scopedWhere(ctx, strings.TrimSpace(filter.WorkspaceID), "", "")
+	where, err := scopedWhere(ctx, strings.TrimSpace(filter.TenantID), "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -258,8 +258,8 @@ func (s *OperationsStore) ListInvocations(ctx context.Context, filter integratio
 	return values, rows.Err()
 }
 
-func (s *OperationsStore) GetInvocation(ctx context.Context, workspaceID, id string) (integrationmodel.Invocation, error) {
-	where, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "", "", query.Equal("invocation_id", strings.TrimSpace(id)))
+func (s *OperationsStore) GetInvocation(ctx context.Context, tenantID, id string) (integrationmodel.Invocation, error) {
+	where, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "", "", query.Equal("invocation_id", strings.TrimSpace(id)))
 	if err != nil {
 		return integrationmodel.Invocation{}, err
 	}
@@ -275,7 +275,7 @@ func (s *OperationsStore) GetInvocation(ctx context.Context, workspaceID, id str
 }
 
 func invocationColumns() []string {
-	return []string{"invocation_id", "workspace_id", "connector_key", "provider_key", "connection_key", "operation", "status", "duration_ms", "request_ref", "response_ref", "error", "event_id", "object_key", "record_id", "workflow_execution_id", "metadata_json", "created_at", "updated_at"}
+	return []string{"invocation_id", "tenant_id", "connector_key", "provider_key", "connection_key", "operation", "status", "duration_ms", "request_ref", "response_ref", "error", "event_id", "object_key", "record_id", "workflow_execution_id", "metadata_json", "created_at", "updated_at"}
 }
 
 func scanInvocation(row rowScanner) (integrationmodel.Invocation, error) {
@@ -283,7 +283,7 @@ func scanInvocation(row rowScanner) (integrationmodel.Invocation, error) {
 	var providerKey, connectionKey, requestRef, responseRef, errorText, eventID, objectKey, recordID, workflowID sql.NullString
 	var metadataJSON string
 	var createdAt, updatedAt int64
-	err := row.Scan(&value.InvocationID, &value.WorkspaceID, &value.ConnectorKey, &providerKey, &connectionKey, &value.Operation, &value.Status, &value.DurationMS, &requestRef, &responseRef, &errorText, &eventID, &objectKey, &recordID, &workflowID, &metadataJSON, &createdAt, &updatedAt)
+	err := row.Scan(&value.InvocationID, &value.TenantID, &value.ConnectorKey, &providerKey, &connectionKey, &value.Operation, &value.Status, &value.DurationMS, &requestRef, &responseRef, &errorText, &eventID, &objectKey, &recordID, &workflowID, &metadataJSON, &createdAt, &updatedAt)
 	if err != nil {
 		return value, err
 	}
@@ -298,8 +298,8 @@ func scanInvocation(row rowScanner) (integrationmodel.Invocation, error) {
 	return value, nil
 }
 
-func operationInvocationID(workspaceID, requestID string) (string, error) {
-	return entityid.Derive("intinv", "integration.provider-call", workspaceID, requestID)
+func operationInvocationID(tenantID, requestID string) (string, error) {
+	return entityid.Derive("intinv", "integration.provider-call", tenantID, requestID)
 }
 
 func invocationResponse(metadata map[string]any) json.RawMessage {

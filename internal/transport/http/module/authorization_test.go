@@ -82,11 +82,11 @@ func TestConnectionAccountActionsAllowOwnerScopeButRegistrationRemainsAdministra
 func modulePrincipal(resource, action string, dataScope identitysdk.DataScope) identitysdk.Principal {
 	bundle := &identitysdk.AccessBundle{
 		ContractVersion: identitysdk.CurrentPolicyBundleVersion, AuthorizationRevision: "revision-1", ExpiresAt: time.Now().UTC().Add(time.Hour),
-		Subject:        identitysdk.Subject{WorkspaceID: "workspace-a", SubjectID: "user-a", OrgID: "org-a"},
+		Subject:        identitysdk.Subject{TenantID: "tenant-a", SubjectID: "user-a", OrgID: "org-a"},
 		FunctionGrants: []identitysdk.FunctionGrant{{Resource: identitysdk.ResourceType(resource), Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow}},
 		DataPolicies:   []identitysdk.DataPolicy{{Key: resource + "." + action, Resource: identitysdk.ResourceType(resource), Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow, DataScopes: []identitysdk.DataScope{dataScope}, Predicate: moduleScopePredicate(dataScope)}},
 	}
-	return identitysdk.Principal{Known: true, WorkspaceID: "workspace-a", UserID: "user-a", AccessBundle: bundle}
+	return identitysdk.Principal{Known: true, TenantID: "tenant-a", UserID: "user-a", AccessBundle: bundle}
 }
 
 func moduleScopePredicate(scope identitysdk.DataScope) identitysdk.Predicate {

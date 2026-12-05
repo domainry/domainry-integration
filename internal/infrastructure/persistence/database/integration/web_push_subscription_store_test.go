@@ -32,25 +32,25 @@ func TestWebPushReadinessUsesIntegrationOwnedConnectionAndSecretState(t *testing
 			}
 		}
 	}
-	connection, args, err := query.NewInsertBuilder(dialect, "_integration_connections").Columns("connection_key", "workspace_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").Values("push", "workspace-a", "notification", "web_push", "Push", "verified", `{"vapid_public_key":"public-vapid-key"}`, `{"vapid_private_key":"secret:vapid-private"}`, "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z")).Build()
+	connection, args, err := query.NewInsertBuilder(dialect, "_integration_connections").Columns("connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").Values("push", "tenant-a", "notification", "web_push", "Push", "verified", `{"vapid_public_key":"public-vapid-key"}`, `{"vapid_private_key":"secret:vapid-private"}`, "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z")).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := database.ExecContext(t.Context(), connection, args...); err != nil {
 		t.Fatal(err)
 	}
-	secret, args, err := query.NewInsertBuilder(dialect, "_integration_secrets").Columns("secret_key", "workspace_id", "credential_type", "kind", "status", "description", "value_ref", "fingerprint", "scopes_json", "created_by", "created_at", "updated_at", "disabled_at", "expires_at", "rotated_at", "revoked_at", "last_used_at", "last_tested_at", "last_test_status", "last_test_error").Values("vapid-private", "workspace-a", "secret", "private_key", "active", nil, nil, nil, "[]", "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z"), int64(0), int64(0), int64(0), int64(0), int64(0), int64(0), "", "").Build()
+	secret, args, err := query.NewInsertBuilder(dialect, "_integration_secrets").Columns("secret_key", "tenant_id", "credential_type", "kind", "status", "description", "value_ref", "fingerprint", "scopes_json", "created_by", "created_at", "updated_at", "disabled_at", "expires_at", "rotated_at", "revoked_at", "last_used_at", "last_tested_at", "last_test_status", "last_test_error").Values("vapid-private", "tenant-a", "secret", "private_key", "active", nil, nil, nil, "[]", "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z"), int64(0), int64(0), int64(0), int64(0), int64(0), int64(0), "", "").Build()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := database.ExecContext(t.Context(), secret, args...); err != nil {
 		t.Fatal(err)
 	}
-	readiness, err := NewWebPushSubscriptionStore(database, dialect).Readiness(t.Context(), "workspace-a")
+	readiness, err := NewWebPushSubscriptionStore(database, dialect).Readiness(t.Context(), "tenant-a")
 	if err != nil || !readiness.Ready || readiness.PublicKey != "public-vapid-key" || readiness.ConnectionKey != "push" || readiness.Status != "verified" || readiness.Reason != "" {
 		t.Fatalf("readiness=%#v err=%v", readiness, err)
 	}
-	missing, err := NewWebPushSubscriptionStore(database, dialect).Readiness(t.Context(), "workspace-b")
+	missing, err := NewWebPushSubscriptionStore(database, dialect).Readiness(t.Context(), "tenant-b")
 	if err != nil || missing.Ready || missing.Status != "unconfigured" || missing.Reason != "connection_missing" {
 		t.Fatalf("missing=%#v err=%v", missing, err)
 	}
@@ -60,39 +60,39 @@ func TestWebPushOwnerScopeCannotReadOrMutateAnotherUser(t *testing.T) {
 	database, dialect := webPushTestDatabase(t, "integration-web-push-scope")
 	store := NewWebPushSubscriptionStore(database, dialect)
 	input := integrationmodel.WebPushSubscriptionInput{Endpoint: "https://push.example/a", P256DH: "public-key", Auth: "auth-secret"}
-	createdA, err := store.Upsert(t.Context(), "workspace-a", "user-a", "browser-a", input)
+	createdA, err := store.Upsert(t.Context(), "tenant-a", "user-a", "browser-a", input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	input.Endpoint = "https://push.example/b"
-	createdB, err := store.Upsert(t.Context(), "workspace-a", "user-b", "browser-b", input)
+	createdB, err := store.Upsert(t.Context(), "tenant-a", "user-b", "browser-b", input)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	ownerContext := integrationmodel.WithAccessScope(context.Background(), integrationmodel.AccessScope{
-		WorkspaceID: "workspace-a", PermissionKey: "integration.web_push_subscriptions.list", ActorID: "user-a", AllowedUserIDs: []string{"user-a"},
+		TenantID: "tenant-a", PermissionKey: "integration.web_push_subscriptions.list", ActorID: "user-a", AllowedUserIDs: []string{"user-a"},
 	})
-	values, err := store.List(ownerContext, "workspace-a", "ignored-caller-user")
+	values, err := store.List(ownerContext, "tenant-a", "ignored-caller-user")
 	if err != nil || len(values) != 1 || values[0].SubscriptionID != createdA.SubscriptionID {
 		t.Fatalf("owner values=%#v err=%v", values, err)
 	}
-	if _, err := store.Revoke(ownerContext, "workspace-a", "user-a", createdB.SubscriptionID); err == nil {
+	if _, err := store.Revoke(ownerContext, "tenant-a", "user-a", createdB.SubscriptionID); err == nil {
 		t.Fatal("owner scope revoked another user's subscription")
 	}
 
 	allContext := integrationmodel.WithAccessScope(context.Background(), integrationmodel.AccessScope{
-		WorkspaceID: "workspace-a", PermissionKey: "integration.web_push_subscriptions.list", ActorID: "admin-a", Unrestricted: true,
+		TenantID: "tenant-a", PermissionKey: "integration.web_push_subscriptions.list", ActorID: "admin-a", Unrestricted: true,
 	})
-	values, err = store.List(allContext, "workspace-a", "ignored-caller-user")
+	values, err = store.List(allContext, "tenant-a", "ignored-caller-user")
 	if err != nil || len(values) != 2 {
 		t.Fatalf("all values=%#v err=%v", values, err)
 	}
 
 	orgContext := integrationmodel.WithAccessScope(context.Background(), integrationmodel.AccessScope{
-		WorkspaceID: "workspace-a", PermissionKey: "integration.web_push_subscriptions.upsert", ActorID: "user-a", AllowedOrgIDs: []string{"org-a"},
+		TenantID: "tenant-a", PermissionKey: "integration.web_push_subscriptions.upsert", ActorID: "user-a", AllowedOrgIDs: []string{"org-a"},
 	})
-	if _, err := store.Upsert(orgContext, "workspace-a", "user-a", "browser-c", input); err == nil {
+	if _, err := store.Upsert(orgContext, "tenant-a", "user-a", "browser-c", input); err == nil {
 		t.Fatal("organization scope must fail closed because subscriptions have no organization ownership column")
 	}
 }
@@ -102,8 +102,8 @@ func TestWebPushCleanupRollsBackWholeCandidateSet(t *testing.T) {
 	expired := time.Now().UTC().Add(-time.Hour).UnixMilli()
 	for _, id := range []string{"browser-a", "browser-b"} {
 		statement, args, err := query.NewInsertBuilder(dialect, "_integration_web_push_subscriptions").
-			Columns("subscription_id", "workspace_id", "user_id", "endpoint_hash", "endpoint", "p256dh", "auth_secret", "status", "expires_at", "created_at", "updated_at", "revoked_at").
-			Values(id, "workspace-a", "user-a", "hash-"+id, "https://push.example/"+id, "key", "secret", "active", expired, expired, expired, int64(0)).Build()
+			Columns("subscription_id", "tenant_id", "user_id", "endpoint_hash", "endpoint", "p256dh", "auth_secret", "status", "expires_at", "created_at", "updated_at", "revoked_at").
+			Values(id, "tenant-a", "user-a", "hash-"+id, "https://push.example/"+id, "key", "secret", "active", expired, expired, expired, int64(0)).Build()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,9 +115,9 @@ func TestWebPushCleanupRollsBackWholeCandidateSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	allContext := integrationmodel.WithAccessScope(context.Background(), integrationmodel.AccessScope{
-		WorkspaceID: "workspace-a", PermissionKey: "integration.web_push_subscriptions.cleanup_expired", ActorID: "admin-a", Unrestricted: true,
+		TenantID: "tenant-a", PermissionKey: "integration.web_push_subscriptions.cleanup_expired", ActorID: "admin-a", Unrestricted: true,
 	})
-	if _, err := NewWebPushSubscriptionStore(database, dialect).CleanupExpired(allContext, "workspace-a"); err == nil {
+	if _, err := NewWebPushSubscriptionStore(database, dialect).CleanupExpired(allContext, "tenant-a"); err == nil {
 		t.Fatal("expected cleanup to fail")
 	}
 	rows, err := database.QueryContext(t.Context(), `SELECT status FROM _integration_web_push_subscriptions ORDER BY id`)
@@ -182,22 +182,22 @@ func TestWebPushSubscriptionsAreIntegrationOwnedAndEraseMaterialOnRevoke(t *test
 		}
 	}
 	store := NewWebPushSubscriptionStore(database, dialect)
-	created, err := store.Upsert(t.Context(), "workspace-a", "user-a", "browser-a", integrationmodel.WebPushSubscriptionInput{Endpoint: "https://push.example/subscription", P256DH: "public-key", Auth: "auth-secret"})
+	created, err := store.Upsert(t.Context(), "tenant-a", "user-a", "browser-a", integrationmodel.WebPushSubscriptionInput{Endpoint: "https://push.example/subscription", P256DH: "public-key", Auth: "auth-secret"})
 	if err != nil || created.Status != "active" || created.EndpointHash == "" {
 		t.Fatalf("created=%#v err=%v", created, err)
 	}
-	listed, err := store.List(t.Context(), "workspace-a", "user-a")
+	listed, err := store.List(t.Context(), "tenant-a", "user-a")
 	if err != nil || len(listed) != 1 || listed[0].SubscriptionID != created.SubscriptionID {
 		t.Fatalf("listed=%#v err=%v", listed, err)
 	}
-	if other, err := store.List(t.Context(), "workspace-a", "user-b"); err != nil || len(other) != 0 {
+	if other, err := store.List(t.Context(), "tenant-a", "user-b"); err != nil || len(other) != 0 {
 		t.Fatalf("other=%#v err=%v", other, err)
 	}
-	revoked, err := store.Revoke(t.Context(), "workspace-a", "user-a", created.SubscriptionID)
+	revoked, err := store.Revoke(t.Context(), "tenant-a", "user-a", created.SubscriptionID)
 	if err != nil || revoked.Status != "revoked" {
 		t.Fatalf("revoked=%#v err=%v", revoked, err)
 	}
-	material, found, err := store.material(t.Context(), "workspace-a", created.SubscriptionID)
+	material, found, err := store.material(t.Context(), "tenant-a", created.SubscriptionID)
 	if err != nil || !found || material.Endpoint != "" || material.P256DH != "" || material.Auth != "" {
 		t.Fatalf("material=%#v found=%v err=%v", material, found, err)
 	}

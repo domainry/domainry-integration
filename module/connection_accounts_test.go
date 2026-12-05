@@ -31,10 +31,10 @@ func TestPublicConnectionAccountsHTTPIsolationRefreshRevokeAndRestart(t *testing
 	}
 	var authMu sync.RWMutex
 	principals := map[string]identitysdk.Principal{
-		"user-a":           accountPrincipal("workspace-a", "user-a", false),
-		"user-b":           accountPrincipal("workspace-a", "user-b", false),
-		"workspace-reader": accountPrincipal("workspace-a", "user-a", true),
-		"other-workspace":  accountPrincipal("workspace-b", "user-a", true),
+		"user-a":        accountPrincipal("tenant-a", "user-a", false),
+		"user-b":        accountPrincipal("tenant-a", "user-b", false),
+		"tenant-reader": accountPrincipal("tenant-a", "user-a", true),
+		"other-tenant":  accountPrincipal("tenant-b", "user-a", true),
 	}
 	var host *rotationHost
 	var binding integrationsdk.Binding
@@ -76,14 +76,14 @@ func TestPublicConnectionAccountsHTTPIsolationRefreshRevokeAndRestart(t *testing
 	for _, item := range []struct {
 		key, owner string
 		scope      integrationsdk.ConnectionAccountScope
-	}{{"personal-a", "user-a", integrationsdk.ConnectionAccountScopePersonal}, {"personal-b", "user-b", integrationsdk.ConnectionAccountScopePersonal}, {"workspace", "", integrationsdk.ConnectionAccountScopeWorkspace}} {
-		if _, err := management.UpsertSecret(t.Context(), "workspace-a", item.key+"-token", "provisioner", integrationsdk.SecretInput{Kind: "token", Value: "original-credential"}); err != nil {
+	}{{"personal-a", "user-a", integrationsdk.ConnectionAccountScopePersonal}, {"personal-b", "user-b", integrationsdk.ConnectionAccountScopePersonal}, {"tenant", "", integrationsdk.ConnectionAccountScopeTenant}} {
+		if _, err := management.UpsertSecret(t.Context(), "tenant-a", item.key+"-token", "provisioner", integrationsdk.SecretInput{Kind: "token", Value: "original-credential"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := management.UpsertConnection(t.Context(), "workspace-a", item.key, "provisioner", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "rotation_probe", Name: item.key, Status: "active", SecretRefs: map[string]string{"token": "secret:" + item.key + "-token"}}); err != nil {
+		if _, err := management.UpsertConnection(t.Context(), "tenant-a", item.key, "provisioner", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "rotation_probe", Name: item.key, Status: "active", SecretRefs: map[string]string{"token": "secret:" + item.key + "-token"}}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := admin.RegisterConnectionAccount(t.Context(), "workspace-a", item.key, "provisioner", integrationsdk.ConnectionAccountRegistration{Scope: item.scope, OwnerUserID: item.owner}); err != nil {
+		if _, err := admin.RegisterConnectionAccount(t.Context(), "tenant-a", item.key, "provisioner", integrationsdk.ConnectionAccountRegistration{Scope: item.scope, OwnerUserID: item.owner}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -120,7 +120,7 @@ func TestPublicConnectionAccountsHTTPIsolationRefreshRevokeAndRestart(t *testing
 	}
 	list := func(token string, want ...string) {
 		t.Helper()
-		raw := request(token, "GET", "/integration/connection-accounts?user_id=user-b&workspace_id=workspace-b&allow_workspace=true", nil, 200)
+		raw := request(token, "GET", "/integration/connection-accounts?user_id=user-b&tenant_id=tenant-b&allow_tenant=true", nil, 200)
 		var value struct {
 			Accounts []integrationsdk.ConnectionAccount `json:"accounts"`
 		}
@@ -138,8 +138,8 @@ func TestPublicConnectionAccountsHTTPIsolationRefreshRevokeAndRestart(t *testing
 	}
 	list("user-a", "personal-a")
 	list("user-b", "personal-b")
-	list("workspace-reader", "personal-a", "workspace")
-	list("other-workspace")
+	list("tenant-reader", "personal-a", "tenant")
+	list("other-tenant")
 	request("missing", "GET", "/integration/connection-accounts", nil, 401)
 	request("user-a", "GET", "/integration/connections", nil, 403)
 	request("user-a", "GET", "/integration/connection-accounts/personal-b", nil, 400)
@@ -159,13 +159,13 @@ func TestPublicConnectionAccountsHTTPIsolationRefreshRevokeAndRestart(t *testing
 	}
 	version := result.Account.UpdatedAt
 	authMu.Lock()
-	principals["user-a"] = accountPrincipal("workspace-a", "user-a", false)
+	principals["user-a"] = accountPrincipal("tenant-a", "user-a", false)
 	principals["user-a"].AccessBundle.FunctionGrants = nil
 	authMu.Unlock()
 	request("user-a", "GET", "/integration/connection-accounts", nil, 403)
 	request("user-a", "POST", "/integration/connection-accounts/personal-a/test", map[string]any{}, 403)
 	authMu.Lock()
-	principals["user-a"] = accountPrincipal("workspace-a", "user-a", false)
+	principals["user-a"] = accountPrincipal("tenant-a", "user-a", false)
 	authMu.Unlock()
 	closeHost()
 	open()
@@ -177,13 +177,13 @@ func TestPublicConnectionAccountsHTTPIsolationRefreshRevokeAndRestart(t *testing
 	}
 	request("user-a", "POST", "/integration/connection-accounts/personal-a/revoke", map[string]any{"expected_updated_at": "stale"}, 400)
 	request("user-b", "POST", "/integration/connection-accounts/personal-a/revoke", map[string]any{"expected_updated_at": version}, 400)
-	workspace := request("workspace-reader", "GET", "/integration/connection-accounts/workspace", nil, 200)
-	var workspaceAccount integrationsdk.ConnectionAccount
-	if err := json.Unmarshal(workspace, &workspaceAccount); err != nil {
+	tenant := request("tenant-reader", "GET", "/integration/connection-accounts/tenant", nil, 200)
+	var tenantAccount integrationsdk.ConnectionAccount
+	if err := json.Unmarshal(tenant, &tenantAccount); err != nil {
 		t.Fatal(err)
 	}
 	// Read access to shared accounts does not grant shared-account revocation.
-	request("workspace-reader", "POST", "/integration/connection-accounts/workspace/revoke", map[string]any{"expected_updated_at": workspaceAccount.UpdatedAt}, 400)
+	request("tenant-reader", "POST", "/integration/connection-accounts/tenant/revoke", map[string]any{"expected_updated_at": tenantAccount.UpdatedAt}, 400)
 	revoked := request("user-a", "POST", "/integration/connection-accounts/personal-a/revoke", map[string]any{"expected_updated_at": version}, 200)
 	replay := request("user-a", "POST", "/integration/connection-accounts/personal-a/revoke", map[string]any{"expected_updated_at": version}, 200)
 	if !bytes.Equal(revoked, replay) {
@@ -199,14 +199,14 @@ func TestPublicConnectionAccountsHTTPIsolationRefreshRevokeAndRestart(t *testing
 	if !bytes.Contains(persisted, []byte(`"status":"revoked"`)) {
 		t.Fatal("revocation was not durable")
 	}
-	if _, err := binding.(integrationsdk.OperationsBinding).Operations().Call(t.Context(), integrationsdk.ProviderCallRequest{RequestID: "after-revoke", WorkspaceID: "workspace-a", ConnectorKey: "crm", ConnectionKey: "personal-a", Operation: "lookup", Payload: json.RawMessage(`{}`), ActorID: "user-a"}); err == nil || host.provider.calls != 0 {
+	if _, err := binding.(integrationsdk.OperationsBinding).Operations().Call(t.Context(), integrationsdk.ProviderCallRequest{RequestID: "after-revoke", TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "personal-a", Operation: "lookup", Payload: json.RawMessage(`{}`), ActorID: "user-a"}); err == nil || host.provider.calls != 0 {
 		t.Fatal("revoked connection remained callable")
 	}
-	t.Log("Public HTTP: personal/workspace isolation, forged subject rejection, exact Identity permissions, rotation after failure, two complete host restarts, stale/foreign revoke rejection, lost-response recovery and revoked invocation rejection passed")
+	t.Log("Public HTTP: personal/tenant isolation, forged subject rejection, exact Identity permissions, rotation after failure, two complete host restarts, stale/foreign revoke rejection, lost-response recovery and revoked invocation rejection passed")
 }
 
-func accountPrincipal(workspace, user string, sharedRead bool) identitysdk.Principal {
-	bundle := &identitysdk.AccessBundle{ContractVersion: identitysdk.CurrentPolicyBundleVersion, AuthorizationRevision: "account-test-1", ExpiresAt: time.Now().UTC().Add(time.Hour), Subject: identitysdk.Subject{WorkspaceID: identitysdk.WorkspaceID(workspace), SubjectID: identitysdk.SubjectID(user)}}
+func accountPrincipal(tenant, user string, sharedRead bool) identitysdk.Principal {
+	bundle := &identitysdk.AccessBundle{ContractVersion: identitysdk.CurrentPolicyBundleVersion, AuthorizationRevision: "account-test-1", ExpiresAt: time.Now().UTC().Add(time.Hour), Subject: identitysdk.Subject{TenantID: identitysdk.TenantID(tenant), SubjectID: identitysdk.SubjectID(user)}}
 	for _, action := range []string{"list", "get", "test", "revoke"} {
 		scope := identitysdk.DataScopeOwner
 		predicate := identitysdk.Predicate{Fact: "owner_user_id", Operator: identitysdk.OperatorEqual, Value: "$subject.id"}
@@ -217,19 +217,19 @@ func accountPrincipal(workspace, user string, sharedRead bool) identitysdk.Princ
 		bundle.FunctionGrants = append(bundle.FunctionGrants, identitysdk.FunctionGrant{Resource: "integration.connection_accounts", Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow})
 		bundle.DataPolicies = append(bundle.DataPolicies, identitysdk.DataPolicy{Key: "integration.connection_accounts." + action, Resource: "integration.connection_accounts", Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow, DataScopes: []identitysdk.DataScope{scope}, Predicate: predicate})
 	}
-	return identitysdk.Principal{Known: true, WorkspaceID: workspace, UserID: user, AccessBundle: bundle}
+	return identitysdk.Principal{Known: true, TenantID: tenant, UserID: user, AccessBundle: bundle}
 }
 
 func TestConnectionAccountSubjectForPrincipalPreservesCanonicalScope(t *testing.T) {
-	owner, err := module.ConnectionAccountSubjectForPrincipal(accountPrincipal("workspace-a", "user-a", false), integrationsdk.ActionIntegrationConnectionAccountsList)
-	if err != nil || owner.WorkspaceID != "workspace-a" || owner.UserID != "user-a" || !owner.Access.Personal || owner.Access.Workspace {
+	owner, err := module.ConnectionAccountSubjectForPrincipal(accountPrincipal("tenant-a", "user-a", false), integrationsdk.ActionIntegrationConnectionAccountsList)
+	if err != nil || owner.TenantID != "tenant-a" || owner.UserID != "user-a" || !owner.Access.Personal || owner.Access.Tenant {
 		t.Fatalf("owner subject=%#v err=%v", owner, err)
 	}
-	shared, err := module.ConnectionAccountSubjectForPrincipal(accountPrincipal("workspace-a", "user-a", true), integrationsdk.ActionIntegrationConnectionAccountsList)
-	if err != nil || !shared.Access.Personal || !shared.Access.Workspace {
+	shared, err := module.ConnectionAccountSubjectForPrincipal(accountPrincipal("tenant-a", "user-a", true), integrationsdk.ActionIntegrationConnectionAccountsList)
+	if err != nil || !shared.Access.Personal || !shared.Access.Tenant {
 		t.Fatalf("shared subject=%#v err=%v", shared, err)
 	}
-	if _, err := module.ConnectionAccountSubjectForPrincipal(accountPrincipal("workspace-a", "user-a", false), integrationsdk.ActionIntegrationConnectionAccountsWrite); err == nil {
+	if _, err := module.ConnectionAccountSubjectForPrincipal(accountPrincipal("tenant-a", "user-a", false), integrationsdk.ActionIntegrationConnectionAccountsWrite); err == nil {
 		t.Fatal("ungranted account action produced a subject")
 	}
 }

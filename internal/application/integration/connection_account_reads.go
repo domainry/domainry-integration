@@ -57,9 +57,9 @@ func (s *AccountReadService) ReadConnectionAccount(ctx context.Context, subject 
 		Request model.ConnectionAccountReadRequest
 	}{subject.UserID, access.Source, request})
 	digest := sha256.Sum256(identity)
-	trusted := model.WithAccessScope(ctx, model.AccessScope{WorkspaceID: subject.WorkspaceID, ActorID: subject.UserID, PermissionKey: "integration.connection_accounts.read", Unrestricted: true})
+	trusted := model.WithAccessScope(ctx, model.AccessScope{TenantID: subject.TenantID, ActorID: subject.UserID, PermissionKey: "integration.connection_accounts.read", Unrestricted: true})
 	result, err := s.calls.Call(trusted, model.ProviderCallRequest{
-		RequestID: "account-read:" + hex.EncodeToString(digest[:]), WorkspaceID: subject.WorkspaceID,
+		RequestID: "account-read:" + hex.EncodeToString(digest[:]), TenantID: subject.TenantID,
 		ConnectorKey: access.Source.ConnectorKey, ConnectionKey: access.Source.ConnectionKey, Operation: request.Operation, Payload: append(json.RawMessage(nil), request.Payload...),
 		PersistenceMode: model.ProviderCallPersistenceSensitive, MaskedDestination: "authorized-account", ActorID: subject.UserID,
 		ReadExpectation: &model.ProviderReadExpectation{ConnectionUpdatedAt: access.Source.AccountUpdatedAt, ProviderKey: access.Source.ProviderKey, ContractSHA256: access.Source.ContractSHA256},

@@ -27,7 +27,7 @@ func (h *handler) registerSubjectLifecycle() {
 				writeError(w, err)
 				return
 			}
-			ctx := requestcontext.WithWorkspaceID(r.Context(), value.Request.WorkspaceID)
+			ctx := requestcontext.WithTenantID(r.Context(), value.Request.TenantID)
 			var out json.RawMessage
 			var err error
 			switch operation {

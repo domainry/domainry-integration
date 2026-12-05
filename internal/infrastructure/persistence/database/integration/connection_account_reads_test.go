@@ -51,15 +51,15 @@ func accountReadFixture(t *testing.T) (*ManagementStore, *OperationsStore, *acco
 	store.delivery.providers = deliveryTestProviders{p}
 	createAccountConnection(t, store, "personal-a", "token-a", "user-a", sdk.ConnectionAccountScopePersonal)
 	createAccountConnection(t, store, "personal-b", "token-b", "user-b", sdk.ConnectionAccountScopePersonal)
-	createAccountConnection(t, store, "shared", "token-shared", "", sdk.ConnectionAccountScopeWorkspace)
+	createAccountConnection(t, store, "shared", "token-shared", "", sdk.ConnectionAccountScopeTenant)
 	for _, key := range []string{"personal-a", "personal-b", "shared"} {
-		if err := store.saveConnectionGrant(t.Context(), "workspace-a", key, []string{"calendar.read"}); err != nil {
+		if err := store.saveConnectionGrant(t.Context(), "tenant-a", key, []string{"calendar.read"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ops := NewOperationsStore(store.transactions, store.dialect, store.delivery, nil, newTestDefinitionStore())
 	service := app.NewAccountReadService(store, ops)
-	subject := model.ConnectionAccountSubject{WorkspaceID: "workspace-a", UserID: "user-a", Access: model.ConnectionAccountAccess{Personal: true, Workspace: true}}
+	subject := model.ConnectionAccountSubject{TenantID: "tenant-a", UserID: "user-a", Access: model.ConnectionAccountAccess{Personal: true, Tenant: true}}
 	request := model.ConnectionAccountReadRequest{RequestID: "read-1", Operation: "lookup", ContractSHA256: strings.Repeat("c", 64), Payload: json.RawMessage(`{"query":"private query text"}`)}
 	return store, ops, p, service, subject, request
 }
@@ -70,7 +70,7 @@ func TestAccountReadsUseOwnedCredentialsAndSensitiveActorBoundEvidence(t *testin
 	if err != nil || !out.PayloadAvailable || len(out.Payload) == 0 || out.Source.ConnectionKey != "shared" || out.ReadAt == "" || p.calls != 1 {
 		t.Fatal(out, err)
 	}
-	invocation, err := ops.GetInvocation(t.Context(), "workspace-a", out.InvocationID)
+	invocation, err := ops.GetInvocation(t.Context(), "tenant-a", out.InvocationID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestAccountReadsUseOwnedCredentialsAndSensitiveActorBoundEvidence(t *testin
 }
 
 func TestAccountReadAuthorityRejectsBeforeAnyProviderIO(t *testing.T) {
-	for _, name := range []string{"foreign-personal", "wrong-workspace", "no-access", "scope-exceeds-principal", "wrong-principal", "wrong-contract", "unknown-operation", "write", "async", "missing-declaration", "invalid-declaration", "missing-grant", "busy-only", "revoked", "credential-revoked"} {
+	for _, name := range []string{"foreign-personal", "wrong-tenant", "no-access", "scope-exceeds-principal", "wrong-principal", "wrong-contract", "unknown-operation", "write", "async", "missing-declaration", "invalid-declaration", "missing-grant", "busy-only", "revoked", "credential-revoked"} {
 		t.Run(name, func(t *testing.T) {
 			store, _, p, service, subject, request := accountReadFixture(t)
 			ctx := t.Context()
@@ -111,8 +111,8 @@ func TestAccountReadAuthorityRejectsBeforeAnyProviderIO(t *testing.T) {
 			switch name {
 			case "foreign-personal":
 				key = "personal-b"
-			case "wrong-workspace":
-				subject.WorkspaceID = "workspace-b"
+			case "wrong-tenant":
+				subject.TenantID = "tenant-b"
 			case "no-access":
 				subject.Access = model.ConnectionAccountAccess{}
 			case "scope-exceeds-principal":
@@ -220,5 +220,5 @@ func TestAccountReadsRejectChangedTargetBeforeExecutionAndRevokeBeforeReturn(t *
 }
 
 func accountReadPublicSubject(s model.ConnectionAccountSubject) sdk.ConnectionAccountSubject {
-	return sdk.ConnectionAccountSubject{WorkspaceID: s.WorkspaceID, UserID: s.UserID, Access: sdk.ConnectionAccountAccess{Personal: s.Access.Personal, Workspace: s.Access.Workspace}}
+	return sdk.ConnectionAccountSubject{TenantID: s.TenantID, UserID: s.UserID, Access: sdk.ConnectionAccountAccess{Personal: s.Access.Personal, Tenant: s.Access.Tenant}}
 }

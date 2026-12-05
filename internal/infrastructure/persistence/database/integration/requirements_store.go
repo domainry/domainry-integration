@@ -55,7 +55,7 @@ func (s *RequirementsStore) SynchronizeConnections(ctx context.Context, requirem
 func (s *RequirementsStore) synchronizeConnection(ctx context.Context, requirement integrationmodel.ConnectionRequirement, provider connector.Adapter, providerAvailable bool, config map[string]any) error {
 	queryValue, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").
 		Columns("name", "status", "config_json", "secret_refs_json", "created_by").
-		Where(query.And(query.Equal("workspace_id", requirement.WorkspaceID), query.Equal("connection_key", requirement.Key))).Limit(1).Build()
+		Where(query.And(query.Equal("tenant_id", requirement.TenantID), query.Equal("connection_key", requirement.Key))).Limit(1).Build()
 	if err != nil {
 		return fmt.Errorf("build Integration connection requirement lookup: %w", err)
 	}
@@ -94,7 +94,7 @@ func (s *RequirementsStore) synchronizeConnection(ctx context.Context, requireme
 		}
 	}
 	normalized, err := normalizeProviderConnection(provider, connector.Connection{
-		Key: requirement.Key, WorkspaceID: requirement.WorkspaceID, ConnectorKey: requirement.ConnectorKey,
+		Key: requirement.Key, TenantID: requirement.TenantID, ConnectorKey: requirement.ConnectorKey,
 		ProviderKey: requirement.ProviderKey, Name: requirement.Name, Status: requirement.Status, Config: config, SecretRefs: secretRefs,
 	}, requirement.Status == "active" || requirement.Status == "inactive")
 	if err != nil {
@@ -110,7 +110,7 @@ func (s *RequirementsStore) synchronizeConnection(ctx context.Context, requireme
 		update, updateArgs, buildErr := query.NewUpdateBuilder(s.dialect, "_integration_connections").
 			Set("connector_key", requirement.ConnectorKey).Set("provider_key", requirement.ProviderKey).
 			Set("name", requirement.Name).Set("status", requirement.Status).Set("config_json", string(payload)).Set("updated_at", now).
-			Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, requirement.WorkspaceID, "_integration_connections", ownerID("connection_", requirement.WorkspaceID, requirement.Key)), query.And(query.Equal("workspace_id", requirement.WorkspaceID), query.Equal("connection_key", requirement.Key)))).Build()
+			Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, requirement.TenantID, "_integration_connections", ownerID("connection_", requirement.TenantID, requirement.Key)), query.And(query.Equal("tenant_id", requirement.TenantID), query.Equal("connection_key", requirement.Key)))).Build()
 		if buildErr != nil {
 			return fmt.Errorf("build Integration connection requirement update: %w", buildErr)
 		}
@@ -120,8 +120,8 @@ func (s *RequirementsStore) synchronizeConnection(ctx context.Context, requireme
 		return nil
 	}
 	insert, insertArgs, err := query.NewInsertBuilder(s.dialect, "_integration_connections").
-		Columns("connection_key", "workspace_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
-		Values(requirement.Key, requirement.WorkspaceID, requirement.ConnectorKey, requirement.ProviderKey, requirement.Name, requirement.Status, string(payload), `{}`, "manifest", now, now).Build()
+		Columns("connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
+		Values(requirement.Key, requirement.TenantID, requirement.ConnectorKey, requirement.ProviderKey, requirement.Name, requirement.Status, string(payload), `{}`, "manifest", now, now).Build()
 	if err != nil {
 		return fmt.Errorf("build Integration connection requirement insert: %w", err)
 	}

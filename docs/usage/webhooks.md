@@ -38,7 +38,7 @@ Payment Provider event `evt-8821` arrives for the published Subscription. Integr
 
 ## Permissions and scope
 
-Provider admission uses connection/subscription authority, not an end-user Role. Operator event reads and replays require separate permissions and remain Workspace-scoped.
+Provider admission uses connection/subscription authority, not an end-user Role. Operator event reads and replays require separate permissions and remain Tenant-scoped.
 
 ## Boundaries
 

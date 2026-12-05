@@ -16,21 +16,21 @@ import (
 )
 
 // ConnectionAccountSubjectForPrincipal compiles one current Identity action
-// into the narrow personal/workspace account scope accepted by Integration's
+// into the narrow personal/tenant account scope accepted by Integration's
 // public account ports. Models and browser payloads cannot construct this value.
 func ConnectionAccountSubjectForPrincipal(principal identitysdk.Principal, permissionKey string) (integrationsdk.ConnectionAccountSubject, error) {
 	scope, err := integrationapplication.AuthorizeDataAccess(principal, permissionKey)
 	if err != nil {
 		return integrationsdk.ConnectionAccountSubject{}, err
 	}
-	personal, workspace := scope.ConnectionAccountAccess()
-	if !personal && !workspace {
+	personal, tenant := scope.ConnectionAccountAccess()
+	if !personal && !tenant {
 		return integrationsdk.ConnectionAccountSubject{}, fmt.Errorf("Integration connection account scope is denied")
 	}
 	return integrationsdk.ConnectionAccountSubject{
-		WorkspaceID: principal.WorkspaceID,
-		UserID:      principal.UserID,
-		Access:      integrationsdk.ConnectionAccountAccess{Personal: personal, Workspace: workspace},
+		TenantID: principal.TenantID,
+		UserID:   principal.UserID,
+		Access:   integrationsdk.ConnectionAccountAccess{Personal: personal, Tenant: tenant},
 	}, nil
 }
 

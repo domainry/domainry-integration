@@ -18,9 +18,9 @@ func TestScopedWherePushesCanonicalScopeIntoSQL(t *testing.T) {
 	dialect := rawDialect.WithSchema("")
 
 	allContext := integrationmodel.WithAccessScope(context.Background(), integrationmodel.AccessScope{
-		WorkspaceID: "workspace-a", PermissionKey: "integration.connections.list", ActorID: "user-a", Unrestricted: true,
+		TenantID: "tenant-a", PermissionKey: "integration.connections.list", ActorID: "user-a", Unrestricted: true,
 	})
-	allWhere, err := scopedWhere(allContext, "workspace-a", "", "")
+	allWhere, err := scopedWhere(allContext, "tenant-a", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,14 +28,14 @@ func TestScopedWherePushesCanonicalScopeIntoSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(allArgs) != 1 || !strings.Contains(allSQL, "workspace_id") || strings.Contains(allSQL, "user_id") || strings.Contains(allSQL, "org_id") {
+	if len(allArgs) != 1 || !strings.Contains(allSQL, "tenant_id") || strings.Contains(allSQL, "user_id") || strings.Contains(allSQL, "org_id") {
 		t.Fatalf("all SQL=%q args=%#v", allSQL, allArgs)
 	}
 
 	ownerContext := integrationmodel.WithAccessScope(context.Background(), integrationmodel.AccessScope{
-		WorkspaceID: "workspace-a", PermissionKey: "integration.web_push_subscriptions.list", ActorID: "user-a", AllowedUserIDs: []string{"user-a"},
+		TenantID: "tenant-a", PermissionKey: "integration.web_push_subscriptions.list", ActorID: "user-a", AllowedUserIDs: []string{"user-a"},
 	})
-	ownerWhere, err := scopedWhere(ownerContext, "workspace-a", "user_id", "")
+	ownerWhere, err := scopedWhere(ownerContext, "tenant-a", "user_id", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,11 +43,11 @@ func TestScopedWherePushesCanonicalScopeIntoSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ownerArgs) != 2 || !strings.Contains(ownerSQL, "workspace_id") || !strings.Contains(ownerSQL, "user_id") {
+	if len(ownerArgs) != 2 || !strings.Contains(ownerSQL, "tenant_id") || !strings.Contains(ownerSQL, "user_id") {
 		t.Fatalf("owner SQL=%q args=%#v", ownerSQL, ownerArgs)
 	}
 
-	adminWhere, err := scopedWhere(ownerContext, "workspace-a", "", "")
+	adminWhere, err := scopedWhere(ownerContext, "tenant-a", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,9 +60,9 @@ func TestScopedWherePushesCanonicalScopeIntoSQL(t *testing.T) {
 	}
 
 	deniedContext := integrationmodel.WithAccessScope(context.Background(), integrationmodel.AccessScope{
-		WorkspaceID: "workspace-a", PermissionKey: "integration.connections.list", ActorID: "admin-a", Unrestricted: true, DeniedUserIDs: []string{"user-b"},
+		TenantID: "tenant-a", PermissionKey: "integration.connections.list", ActorID: "admin-a", Unrestricted: true, DeniedUserIDs: []string{"user-b"},
 	})
-	deniedWhere, err := scopedWhere(deniedContext, "workspace-a", "", "")
+	deniedWhere, err := scopedWhere(deniedContext, "tenant-a", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,15 +77,15 @@ func TestScopedWherePushesCanonicalScopeIntoSQL(t *testing.T) {
 
 func TestRequireAllDataScopeRejectsRestrictedManagementMutation(t *testing.T) {
 	ownerContext := integrationmodel.WithAccessScope(context.Background(), integrationmodel.AccessScope{
-		WorkspaceID: "workspace-a", PermissionKey: "integration.connections.upsert", ActorID: "user-a", AllowedUserIDs: []string{"user-a"},
+		TenantID: "tenant-a", PermissionKey: "integration.connections.upsert", ActorID: "user-a", AllowedUserIDs: []string{"user-a"},
 	})
-	if err := requireAllDataScope(ownerContext, "workspace-a"); err == nil {
+	if err := requireAllDataScope(ownerContext, "tenant-a"); err == nil {
 		t.Fatal("expected restricted management mutation to fail")
 	}
 	allContext := integrationmodel.WithAccessScope(context.Background(), integrationmodel.AccessScope{
-		WorkspaceID: "workspace-a", PermissionKey: "integration.connections.upsert", ActorID: "user-a", Unrestricted: true,
+		TenantID: "tenant-a", PermissionKey: "integration.connections.upsert", ActorID: "user-a", Unrestricted: true,
 	})
-	if err := requireAllDataScope(allContext, "workspace-a"); err != nil {
+	if err := requireAllDataScope(allContext, "tenant-a"); err != nil {
 		t.Fatal(err)
 	}
 }

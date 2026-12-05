@@ -21,24 +21,24 @@ const (
 	subjectEraseOperation            = "erase"
 )
 
-func sharedSubjectErasureRequestIDs(dialect modulehost.Dialect, workspace, subject string) *query.SelectBuilder {
-	return query.NewWorkspaceSelectBuilder(dialect, sharedSubjectRequestsTable, workspace).Columns("request_id").Where(query.And(
+func sharedSubjectErasureRequestIDs(dialect modulehost.Dialect, tenant, subject string) *query.SelectBuilder {
+	return query.NewTenantSelectBuilder(dialect, sharedSubjectRequestsTable, tenant).Columns("request_id").Where(query.And(
 		query.NotEqual("request_type", "external_erasure"),
 		query.Equal("kind", "erase"),
 		query.Equal("resolved_identity", subject),
 	))
 }
 
-func sharedSubjectFenceRequests(dialect modulehost.Dialect, workspace, subject, request string) *query.SelectBuilder {
+func sharedSubjectFenceRequests(dialect modulehost.Dialect, tenant, subject, request string) *query.SelectBuilder {
 	predicates := []query.Predicate{
 		query.Equal("owner", lifecycleSubjectOwner),
 		query.Equal("operation", subjectEraseFenceOperation),
-		query.InSubquery("request_id", sharedSubjectErasureRequestIDs(dialect, workspace, subject)),
+		query.InSubquery("request_id", sharedSubjectErasureRequestIDs(dialect, tenant, subject)),
 	}
 	if request != "" {
 		predicates = append(predicates, query.Equal("request_id", request))
 	}
-	return query.NewWorkspaceSelectBuilder(dialect, sharedSubjectExecutionStepsTable, workspace).
+	return query.NewTenantSelectBuilder(dialect, sharedSubjectExecutionStepsTable, tenant).
 		Columns("request_id").Where(query.And(predicates...))
 }
 
@@ -54,7 +54,7 @@ func subjectPlanReferencePattern(ref subjectFenceReference) string {
 	return "%" + escaped + "%"
 }
 
-func guardSubjectWrite(ctx context.Context, db sqlhost.Queryer, dialect modulehost.Dialect, persistence *SubjectLifecyclePersistence, workspace string, refs ...subjectFenceReference) error {
+func guardSubjectWrite(ctx context.Context, db sqlhost.Queryer, dialect modulehost.Dialect, persistence *SubjectLifecyclePersistence, tenant string, refs ...subjectFenceReference) error {
 	if !persistence.Bound() {
 		return nil
 	}
@@ -65,13 +65,13 @@ func guardSubjectWrite(ctx context.Context, db sqlhost.Queryer, dialect moduleho
 			continue
 		}
 		if ref.Kind == "subject" {
-			checks = append(checks, sharedSubjectFenceRequests(dialect, workspace, ref.ID, "").Limit(1))
+			checks = append(checks, sharedSubjectFenceRequests(dialect, tenant, ref.ID, "").Limit(1))
 		} else {
 			plans = append(plans, query.LikeEscaped("payload_json", subjectPlanReferencePattern(ref)))
 		}
 	}
 	checks = append(checks,
-		query.NewWorkspaceSelectBuilder(dialect, sharedSubjectExecutionStepsTable, workspace).Columns("request_id").Where(query.And(
+		query.NewTenantSelectBuilder(dialect, sharedSubjectExecutionStepsTable, tenant).Columns("request_id").Where(query.And(
 			query.Equal("owner", integrationSubjectOwner),
 			query.Equal("operation", subjectErasePlanOperation),
 			query.Or(plans...),
@@ -102,7 +102,7 @@ func guardSubjectWrite(ctx context.Context, db sqlhost.Queryer, dialect moduleho
 // subjectRowsWriteAllowed keeps the shared frozen plan in the final UPDATE
 // predicate. This prevents a cached worker/manual retry from winning after the
 // plan was committed, without restoring a module-owned row-fence table.
-func subjectRowsWriteAllowed(persistence *SubjectLifecyclePersistence, dialect modulehost.Dialect, workspace, table string, ids ...string) query.Predicate {
+func subjectRowsWriteAllowed(persistence *SubjectLifecyclePersistence, dialect modulehost.Dialect, tenant, table string, ids ...string) query.Predicate {
 	if !persistence.Bound() {
 		return query.AlwaysTrue()
 	}
@@ -113,7 +113,7 @@ func subjectRowsWriteAllowed(persistence *SubjectLifecyclePersistence, dialect m
 		}
 		ref := subjectFenceReference{Kind: "row", Object: table, ID: id}
 		blocked = append(blocked, query.ExistsSubquery(
-			query.NewWorkspaceSelectBuilder(dialect, sharedSubjectExecutionStepsTable, workspace).
+			query.NewTenantSelectBuilder(dialect, sharedSubjectExecutionStepsTable, tenant).
 				Columns("request_id").Where(query.And(
 				query.Equal("owner", integrationSubjectOwner),
 				query.Equal("operation", subjectErasePlanOperation),

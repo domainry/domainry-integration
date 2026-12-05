@@ -14,7 +14,7 @@ func TestAuthorizeDataAccessRequiresExactFunctionAndDataPermission(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !scope.Unrestricted || scope.WorkspaceID != "workspace-a" || scope.ActorID != "user-a" || scope.PermissionKey != "integration.connections.list" {
+	if !scope.Unrestricted || scope.TenantID != "tenant-a" || scope.ActorID != "user-a" || scope.PermissionKey != "integration.connections.list" {
 		t.Fatalf("scope=%#v", scope)
 	}
 
@@ -89,14 +89,14 @@ func authorizationPrincipal(resource, action string, dataScope identitysdk.DataS
 	bundle := &identitysdk.AccessBundle{
 		ContractVersion: identitysdk.CurrentPolicyBundleVersion, AuthorizationRevision: "revision-1", ExpiresAt: time.Now().UTC().Add(time.Hour),
 		Subject: identitysdk.Subject{
-			WorkspaceID: "workspace-a", SubjectID: "user-a", OrgID: "org-a",
+			TenantID: "tenant-a", SubjectID: "user-a", OrgID: "org-a",
 			OrgScopeIDs:        []string{"org-child", "org-a"},
 			SupportOrgScopeIDs: []string{"support-child", "support-a"},
 		},
 		FunctionGrants: []identitysdk.FunctionGrant{{Resource: identitysdk.ResourceType(resource), Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow}},
 		DataPolicies:   []identitysdk.DataPolicy{{Key: resource + "." + action, Resource: identitysdk.ResourceType(resource), Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow, DataScopes: []identitysdk.DataScope{dataScope}, Predicate: scopePredicate(dataScope)}},
 	}
-	return identitysdk.Principal{Known: true, WorkspaceID: "workspace-a", UserID: "user-a", AccessBundle: bundle}
+	return identitysdk.Principal{Known: true, TenantID: "tenant-a", UserID: "user-a", AccessBundle: bundle}
 }
 
 func scopePredicate(scope identitysdk.DataScope) identitysdk.Predicate {

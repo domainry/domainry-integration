@@ -12,7 +12,7 @@ type ConnectorDefinition struct {
 
 type ConnectionRequirement struct {
 	Key          string          `json:"key"`
-	WorkspaceID  string          `json:"workspace_id"`
+	TenantID     string          `json:"tenant_id"`
 	ConnectorKey string          `json:"connector_key"`
 	ProviderKey  string          `json:"provider_key"`
 	Name         string          `json:"name,omitempty"`
@@ -23,7 +23,7 @@ type ConnectionRequirement struct {
 type DeliveryRequest struct {
 	MessageID        string          `json:"message_id"`
 	DeduplicationKey string          `json:"deduplication_key"`
-	WorkspaceID      string          `json:"workspace_id"`
+	TenantID         string          `json:"tenant_id"`
 	ConnectorKey     string          `json:"connector_key"`
 	ConnectionKey    string          `json:"connection_key,omitempty"`
 	Operation        string          `json:"operation"`
@@ -40,7 +40,7 @@ type DeliveryReceipt struct {
 
 type WebPushSubscription struct {
 	SubscriptionID string `json:"subscription_id"`
-	WorkspaceID    string `json:"workspace_id,omitempty"`
+	TenantID       string `json:"tenant_id,omitempty"`
 	UserID         string `json:"user_id"`
 	EndpointHash   string `json:"endpoint_hash"`
 	Status         string `json:"status"`

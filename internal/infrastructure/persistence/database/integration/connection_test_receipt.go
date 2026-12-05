@@ -20,7 +20,7 @@ func (s *ManagementStore) recordConnectionTest(ctx context.Context, connection i
 	// still be recorded if the client disconnects before reading the response.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, connection.WorkspaceID,
+	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, connection.TenantID,
 		subjectFenceReference{"connection", "", connection.Key}, subjectFenceReference{"row", "_integration_invocations", receipt.MessageID}); err != nil {
 		return err
 	}
@@ -36,9 +36,9 @@ func (s *ManagementStore) recordConnectionTest(ctx context.Context, connection i
 		}
 	}
 	stmt, args, err := query.NewInsertBuilder(s.dialect, "_integration_invocations").Columns(
-		"invocation_id", "workspace_id", "connector_key", "provider_key", "connection_key", "operation", "status", "duration_ms", "request_ref", "error", "metadata_json", "created_at", "updated_at",
+		"invocation_id", "tenant_id", "connector_key", "provider_key", "connection_key", "operation", "status", "duration_ms", "request_ref", "error", "metadata_json", "created_at", "updated_at",
 	).Values(
-		receipt.MessageID, connection.WorkspaceID, connection.ConnectorKey, connection.ProviderKey, connection.Key, connectionTestOperation, string(receipt.Status),
+		receipt.MessageID, connection.TenantID, connection.ConnectorKey, connection.ProviderKey, connection.Key, connectionTestOperation, string(receipt.Status),
 		completed.Sub(started).Milliseconds(), requestcontext.RequestID(ctx), code, string(metadata), started.UnixMilli(), completed.UnixMilli(),
 	).Build()
 	if err != nil {

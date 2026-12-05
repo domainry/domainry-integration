@@ -31,13 +31,13 @@ func (s *OperationsStore) ExecuteAccountWrite(ctx context.Context, claim model.A
 	result, callErr := p.Call(ctx, connector.CallRequest{
 		ConnectorKey: source.ConnectorKey, ProviderKey: source.ProviderKey, OperationKey: source.Operation,
 		ContractSHA256: source.ContractSHA256, Mode: connector.ModeCall,
-		Connection: connector.Connection{Key: connection.Key, WorkspaceID: connection.WorkspaceID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs},
+		Connection: connector.Connection{Key: connection.Key, TenantID: connection.TenantID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs},
 		Payload:    append(json.RawMessage(nil), claim.Request.Payload...), RequestRef: claim.InvocationID, Secrets: resolved.Values,
-		Principal: connector.Principal{UserID: claim.Subject.UserID, WorkspaceID: source.WorkspaceID, RequestID: claim.InvocationID, IsAuthenticated: true},
+		Principal: connector.Principal{UserID: claim.Subject.UserID, TenantID: source.TenantID, RequestID: claim.InvocationID, IsAuthenticated: true},
 	})
 	// Credential persistence is separate from the effect already reported by the
 	// provider. A failed token rotation write cannot erase a known sent message.
-	secretErr := s.delivery.persistProviderSecretUpdates(ctx, source.WorkspaceID, connection.SecretRefs, resolved.Versions, result.SecretUpdates, nil)
+	secretErr := s.delivery.persistProviderSecretUpdates(ctx, source.TenantID, connection.SecretRefs, resolved.Versions, result.SecretUpdates, nil)
 	out := model.AccountWriteExecution{Status: model.AccountWriteSucceeded, Payload: append(json.RawMessage(nil), result.Payload...), CredentialUpdateFailed: secretErr != nil}
 	if callErr != nil {
 		out.Status, out.Payload = model.AccountWriteUncertain, nil
@@ -61,9 +61,9 @@ func (s *OperationsStore) ReconcileAccountWrite(ctx context.Context, claim model
 	result, reconcileErr := reconciler.Reconcile(ctx, connector.ReconcileRequest{
 		ConnectorKey: source.ConnectorKey, ProviderKey: source.ProviderKey, OperationKey: source.Operation,
 		ContractSHA256: source.ContractSHA256,
-		Connection:     connector.Connection{Key: prepared.connection.Key, WorkspaceID: prepared.connection.WorkspaceID, ConnectorKey: prepared.connection.ConnectorKey, ProviderKey: prepared.connection.ProviderKey, Status: prepared.connection.Status, Config: prepared.connection.Config, SecretRefs: prepared.connection.SecretRefs},
+		Connection:     connector.Connection{Key: prepared.connection.Key, TenantID: prepared.connection.TenantID, ConnectorKey: prepared.connection.ConnectorKey, ProviderKey: prepared.connection.ProviderKey, Status: prepared.connection.Status, Config: prepared.connection.Config, SecretRefs: prepared.connection.SecretRefs},
 		RequestRef:     claim.InvocationID, Payload: append(json.RawMessage(nil), claim.Request.Payload...), Secrets: prepared.resolved.Values,
-		Principal: connector.Principal{UserID: claim.Subject.UserID, WorkspaceID: source.WorkspaceID, RequestID: claim.InvocationID, IsAuthenticated: true},
+		Principal: connector.Principal{UserID: claim.Subject.UserID, TenantID: source.TenantID, RequestID: claim.InvocationID, IsAuthenticated: true},
 	})
 	if reconcileErr == nil {
 		reconcileErr = result.Validate()
@@ -72,7 +72,7 @@ func (s *OperationsStore) ReconcileAccountWrite(ctx context.Context, claim model
 	if result.Result != nil {
 		updates = result.Result.SecretUpdates
 	}
-	secretErr := s.delivery.persistProviderSecretUpdates(ctx, source.WorkspaceID, prepared.connection.SecretRefs, prepared.resolved.Versions, updates, reconcileErr)
+	secretErr := s.delivery.persistProviderSecretUpdates(ctx, source.TenantID, prepared.connection.SecretRefs, prepared.resolved.Versions, updates, reconcileErr)
 	if reconcileErr != nil {
 		return model.AccountWriteExecution{Status: model.AccountWriteUncertain, CredentialUpdateFailed: secretErr != nil}, false
 	}
@@ -92,7 +92,7 @@ func (s *OperationsStore) ReconcileAccountWrite(ctx context.Context, claim model
 
 func (s *OperationsStore) prepareAccountWrite(ctx context.Context, claim model.AccountWriteClaim) (accountWriteExecutionContext, bool) {
 	source := claim.Request.ExpectedSource
-	request := model.DeliveryRequest{WorkspaceID: source.WorkspaceID, ConnectorKey: source.ConnectorKey, ConnectionKey: source.ConnectionKey}
+	request := model.DeliveryRequest{TenantID: source.TenantID, ConnectorKey: source.ConnectorKey, ConnectionKey: source.ConnectionKey}
 	connection, err := s.delivery.connection(ctx, request)
 	if err != nil || connection.UpdatedAt != source.AccountUpdatedAt || connection.ProviderKey != source.ProviderKey {
 		return accountWriteExecutionContext{}, false
@@ -105,7 +105,7 @@ func (s *OperationsStore) prepareAccountWrite(ctx context.Context, claim model.A
 	if !found || op.Mode != connector.ModeCall || op.Reliability.Effect != connector.EffectWrite || op.ContractSHA256 != source.ContractSHA256 {
 		return accountWriteExecutionContext{}, false
 	}
-	resolved, err := s.delivery.resolveProviderSecrets(ctx, source.WorkspaceID, connection.SecretRefs)
+	resolved, err := s.delivery.resolveProviderSecrets(ctx, source.TenantID, connection.SecretRefs)
 	if err != nil {
 		return accountWriteExecutionContext{}, false
 	}
@@ -121,7 +121,7 @@ func (s *OperationsStore) prepareAccountWrite(ctx context.Context, claim model.A
 }
 
 func (s *OperationsStore) accountWriteScopesGranted(ctx context.Context, source model.ConnectionAccountWriteSource, alternatives [][]string) bool {
-	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("granted_scopes_json").Where(query.And(query.Equal("workspace_id", source.WorkspaceID), query.Equal("connection_key", source.ConnectionKey))).Limit(1).Build()
+	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("granted_scopes_json").Where(query.And(query.Equal("tenant_id", source.TenantID), query.Equal("connection_key", source.ConnectionKey))).Limit(1).Build()
 	if err != nil {
 		return false
 	}

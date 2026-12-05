@@ -11,17 +11,17 @@ import (
 // ConnectionAccountSubject is the owner application's current-action authority.
 // The SDK adapter converts its transport DTO at the boundary.
 type ConnectionAccountSubject struct {
-	WorkspaceID string                  `json:"workspace_id"`
-	UserID      string                  `json:"user_id"`
-	Access      ConnectionAccountAccess `json:"access"`
+	TenantID string                  `json:"tenant_id"`
+	UserID   string                  `json:"user_id"`
+	Access   ConnectionAccountAccess `json:"access"`
 }
 type ConnectionAccountAccess struct {
-	Personal  bool `json:"personal"`
-	Workspace bool `json:"workspace"`
+	Personal bool `json:"personal"`
+	Tenant   bool `json:"tenant"`
 }
 
 func (s ConnectionAccountSubject) Validate() error {
-	if strings.TrimSpace(s.WorkspaceID) == "" || strings.TrimSpace(s.UserID) == "" {
+	if strings.TrimSpace(s.TenantID) == "" || strings.TrimSpace(s.UserID) == "" {
 		return fmt.Errorf("Integration connection account subject is incomplete")
 	}
 	return nil
@@ -71,7 +71,7 @@ func boundedAccountReadValue(value string, limit int) bool {
 // operation contract. It contains no credentials. Consumers must reauthorize
 // with a fresh host-derived Subject before exposing a saved result.
 type ConnectionAccountReadSource struct {
-	WorkspaceID      string `json:"workspace_id"`
+	TenantID         string `json:"tenant_id"`
 	ConnectionKey    string `json:"connection_key"`
 	ConnectorKey     string `json:"connector_key"`
 	ProviderKey      string `json:"provider_key"`

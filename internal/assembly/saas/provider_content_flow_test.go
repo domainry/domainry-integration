@@ -88,13 +88,13 @@ func TestPublicContentCallPreservesModuleAndSaaSOfficialKBContracts(t *testing.T
 			defer binding.Close(context.Background())
 			management := binding.(sdk.ManagementBinding).Management()
 			operations := binding.(sdk.OperationsBinding).Operations()
-			if _, err = management.UpsertSecret(t.Context(), "workspace-a", "content-key", "author", sdk.SecretInput{Kind: "api_key", Value: "content-fixture-key"}); err != nil {
+			if _, err = management.UpsertSecret(t.Context(), "tenant-a", "content-key", "author", sdk.SecretInput{Kind: "api_key", Value: "content-fixture-key"}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = management.UpsertConnection(t.Context(), "workspace-a", "shared-kb", "author", sdk.ConnectionInput{ConnectorKey: "knowledge_base", ProviderKey: "http_api", Name: "Shared KB", Status: "active", Config: map[string]any{"base_url": "https://api.example.test", "team_id": "team-a", "kb_id": "kb-support"}, SecretRefs: map[string]string{"api_key": "secret:content-key"}}); err != nil {
+			if _, err = management.UpsertConnection(t.Context(), "tenant-a", "shared-kb", "author", sdk.ConnectionInput{ConnectorKey: "knowledge_base", ProviderKey: "http_api", Name: "Shared KB", Status: "active", Config: map[string]any{"base_url": "https://api.example.test", "team_id": "team-a", "kb_id": "kb-support"}, SecretRefs: map[string]string{"api_key": "secret:content-key"}}); err != nil {
 				t.Fatal(err)
 			}
-			current, err := management.GetConnection(t.Context(), "workspace-a", "shared-kb")
+			current, err := management.GetConnection(t.Context(), "tenant-a", "shared-kb")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -107,7 +107,7 @@ func TestPublicContentCallPreservesModuleAndSaaSOfficialKBContracts(t *testing.T
 				t.Fatal(err)
 			}
 			payload, _ := json.Marshal(kb.PutDocumentInput{DocID: "verified-solution", Filename: "verified-solution.md", Bytes: int64(len(body)), SHA256: content.SHA256})
-			request := sdk.ProviderCallRequest{RequestID: "publication-a", WorkspaceID: "workspace-a", ActorID: "author", RoleKey: "publisher", ConnectorKey: "knowledge_base", ConnectionKey: "shared-kb", Operation: kb.PutDocument.Key, Source: sdk.InvocationSource{ExecutionID: "publication-a", ObjectKey: "knowledge_article", RecordID: "article-a"}, Payload: payload, Content: content, ExpectedConnection: target, PersistenceMode: sdk.ProviderCallPersistenceSensitive, MaskedDestination: "shared-kb"}
+			request := sdk.ProviderCallRequest{RequestID: "publication-a", TenantID: "tenant-a", ActorID: "author", RoleKey: "publisher", ConnectorKey: "knowledge_base", ConnectionKey: "shared-kb", Operation: kb.PutDocument.Key, Source: sdk.InvocationSource{ExecutionID: "publication-a", ObjectKey: "knowledge_article", RecordID: "article-a"}, Payload: payload, Content: content, ExpectedConnection: target, PersistenceMode: sdk.ProviderCallPersistenceSensitive, MaskedDestination: "shared-kb"}
 			out, err := operations.Call(t.Context(), request)
 			if err != nil || out.Invocation.Status != "succeeded" || out.Invocation.Metadata["guarded_call_sha256"] != request.GuardedCallSHA256() || len(out.Response) == 0 || tr.calls.Load() != 1 {
 				t.Fatal("public content bridge failed", err)

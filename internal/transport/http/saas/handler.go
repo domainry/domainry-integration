@@ -121,13 +121,13 @@ func (h *handler) register() {
 }
 func (h *handler) authenticateAPIKey(w http.ResponseWriter, r *http.Request) {
 	var value struct {
-		Token       string `json:"token"`
-		WorkspaceID string `json:"workspace_id"`
+		Token    string `json:"token"`
+		TenantID string `json:"tenant_id"`
 	}
 	if !decode(w, r, &value) {
 		return
 	}
-	key, err := h.apiKeys.AuthenticateAPIKey(r.Context(), value.Token, value.WorkspaceID)
+	key, err := h.apiKeys.AuthenticateAPIKey(r.Context(), value.Token, value.TenantID)
 	if err != nil {
 		// Credential failures are deliberately indistinguishable to a remote
 		// Runtime and never echo token material or owner-side diagnostics.
@@ -188,11 +188,11 @@ func (h *handler) query(w http.ResponseWriter, r *http.Request) {
 	respond(w, v, e)
 }
 func (h *handler) readiness(w http.ResponseWriter, r *http.Request) {
-	v, e := h.webPush.Readiness(r.Context(), r.URL.Query().Get("workspace_id"))
+	v, e := h.webPush.Readiness(r.Context(), r.URL.Query().Get("tenant_id"))
 	respond(w, v, e)
 }
 func (h *handler) listWebPush(w http.ResponseWriter, r *http.Request) {
-	v, e := h.webPush.List(r.Context(), r.URL.Query().Get("workspace_id"), r.URL.Query().Get("user_id"))
+	v, e := h.webPush.List(r.Context(), r.URL.Query().Get("tenant_id"), r.URL.Query().Get("user_id"))
 	respond(w, map[string]any{"items": v}, e)
 }
 func (h *handler) upsertWebPush(w http.ResponseWriter, r *http.Request) {
@@ -200,15 +200,15 @@ func (h *handler) upsertWebPush(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &v) {
 		return
 	}
-	o, e := h.webPush.Upsert(r.Context(), r.URL.Query().Get("workspace_id"), r.URL.Query().Get("user_id"), r.PathValue("subscriptionID"), v)
+	o, e := h.webPush.Upsert(r.Context(), r.URL.Query().Get("tenant_id"), r.URL.Query().Get("user_id"), r.PathValue("subscriptionID"), v)
 	respond(w, o, e)
 }
 func (h *handler) revokeWebPush(w http.ResponseWriter, r *http.Request) {
-	v, e := h.webPush.Revoke(r.Context(), r.URL.Query().Get("workspace_id"), r.URL.Query().Get("user_id"), r.PathValue("subscriptionID"))
+	v, e := h.webPush.Revoke(r.Context(), r.URL.Query().Get("tenant_id"), r.URL.Query().Get("user_id"), r.PathValue("subscriptionID"))
 	respond(w, v, e)
 }
 func (h *handler) cleanupWebPush(w http.ResponseWriter, r *http.Request) {
-	v, e := h.webPush.CleanupExpired(r.Context(), r.URL.Query().Get("workspace_id"))
+	v, e := h.webPush.CleanupExpired(r.Context(), r.URL.Query().Get("tenant_id"))
 	respond(w, map[string]int{"cleaned": v}, e)
 }
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {

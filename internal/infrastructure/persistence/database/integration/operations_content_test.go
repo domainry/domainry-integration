@@ -74,19 +74,19 @@ func contentFixture(t *testing.T) (*ManagementStore, *OperationsStore, *contentT
 	}
 	store.delivery.providers = deliveryTestProviders{provider}
 	ctx := accountScope(t.Context(), "admin", true)
-	if _, err := store.UpsertSecret(ctx, "workspace-a", "kb-key", "admin", sdk.SecretInput{Kind: "api_key", Value: "fixture-private-key"}); err != nil {
+	if _, err := store.UpsertSecret(ctx, "tenant-a", "kb-key", "admin", sdk.SecretInput{Kind: "api_key", Value: "fixture-private-key"}); err != nil {
 		t.Fatal(err)
 	}
-	c, err := store.UpsertConnection(ctx, "workspace-a", "team-kb", "admin", sdk.ConnectionInput{ConnectorKey: "knowledge_base", ProviderKey: "http_api", Name: "Shared KB", Status: "active", Config: map[string]any{"base_url": "https://api.example.test", "team_id": "team-a", "kb_id": "kb-support"}, SecretRefs: map[string]string{"api_key": "secret:kb-key"}})
+	c, err := store.UpsertConnection(ctx, "tenant-a", "team-kb", "admin", sdk.ConnectionInput{ConnectorKey: "knowledge_base", ProviderKey: "http_api", Name: "Shared KB", Status: "active", Config: map[string]any{"base_url": "https://api.example.test", "team_id": "team-a", "kb_id": "kb-support"}, SecretRefs: map[string]string{"api_key": "secret:kb-key"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256(body)
 	hash := hex.EncodeToString(digest[:])
 	payload, _ := json.Marshal(kb.PutDocumentInput{DocID: "verified-solution", Filename: "verified-solution.md", Bytes: int64(len(body)), SHA256: hash})
-	request := model.ProviderCallRequest{RequestID: "publish-a", WorkspaceID: "workspace-a", ActorID: "admin", RoleKey: "administrator", ConnectorKey: "knowledge_base", ConnectionKey: "team-kb", Operation: kb.PutDocument.Key, Source: model.InvocationSource{ExecutionID: "publish-a", ObjectKey: "knowledge_article", RecordID: "article-a"}, Payload: payload, Content: &model.ProviderCallContent{Data: body, SHA256: hash, ContentType: "application/octet-stream"}, ExpectedConnection: &model.ProviderCallTarget{ConnectionUpdatedAt: c.UpdatedAt, ProviderKey: c.ProviderKey, ContractSHA256: kb.PutDocument.ContractSHA256}, PersistenceMode: model.ProviderCallPersistenceSensitive, MaskedDestination: "team-shared-kb"}
+	request := model.ProviderCallRequest{RequestID: "publish-a", TenantID: "tenant-a", ActorID: "admin", RoleKey: "administrator", ConnectorKey: "knowledge_base", ConnectionKey: "team-kb", Operation: kb.PutDocument.Key, Source: model.InvocationSource{ExecutionID: "publish-a", ObjectKey: "knowledge_article", RecordID: "article-a"}, Payload: payload, Content: &model.ProviderCallContent{Data: body, SHA256: hash, ContentType: "application/octet-stream"}, ExpectedConnection: &model.ProviderCallTarget{ConnectionUpdatedAt: c.UpdatedAt, ProviderKey: c.ProviderKey, ContractSHA256: kb.PutDocument.ContractSHA256}, PersistenceMode: model.ProviderCallPersistenceSensitive, MaskedDestination: "team-shared-kb"}
 	ops := NewOperationsStore(store.transactions, store.dialect, store.delivery, nil, newTestDefinitionStore())
-	current, err := store.delivery.connection(t.Context(), model.DeliveryRequest{WorkspaceID: "workspace-a", ConnectorKey: "knowledge_base", ConnectionKey: "team-kb"})
+	current, err := store.delivery.connection(t.Context(), model.DeliveryRequest{TenantID: "tenant-a", ConnectorKey: "knowledge_base", ConnectionKey: "team-kb"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,8 +97,8 @@ func contentFixture(t *testing.T) (*ManagementStore, *OperationsStore, *contentT
 func TestOfficialKBContentCallClaimsBeforeIOAndNeverPersistsBodies(t *testing.T) {
 	store, ops, tr, request := contentFixture(t)
 	tr.during = func() {
-		id, _ := operationInvocationID(request.WorkspaceID, request.RequestID)
-		r, err := ops.GetInvocation(t.Context(), request.WorkspaceID, id)
+		id, _ := operationInvocationID(request.TenantID, request.RequestID)
+		r, err := ops.GetInvocation(t.Context(), request.TenantID, id)
 		if err != nil || r.Status != "running" || r.Metadata[guardedCallIdentityKey] != request.GuardedCallSHA256() {
 			t.Fatal("write was not durably claimed before I/O", err)
 		}
@@ -199,7 +199,7 @@ func (h contentSecretHook) ResolveSecretReferences(ctx context.Context, w string
 }
 
 func TestKBContentRejectsWrongTargetAndChangesDuringSecretResolution(t *testing.T) {
-	for _, kind := range []string{"revision", "provider", "contract", "workspace", "inactive", "invalid-body", "after-secret-resolution", "same-revision-scope"} {
+	for _, kind := range []string{"revision", "provider", "contract", "tenant", "inactive", "invalid-body", "after-secret-resolution", "same-revision-scope"} {
 		t.Run(kind, func(t *testing.T) {
 			store, ops, tr, r := contentFixture(t)
 			switch kind {
@@ -209,8 +209,8 @@ func TestKBContentRejectsWrongTargetAndChangesDuringSecretResolution(t *testing.
 				r.ExpectedConnection.ProviderKey = "other"
 			case "contract":
 				r.ExpectedConnection.ContractSHA256 = strings.Repeat("a", 64)
-			case "workspace":
-				r.WorkspaceID = "workspace-b"
+			case "tenant":
+				r.TenantID = "tenant-b"
 			case "invalid-body":
 				r.Content.SHA256 = strings.Repeat("a", 64)
 			case "inactive":

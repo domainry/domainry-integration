@@ -17,8 +17,8 @@ import (
 // insertProviderEvent is shared by scheduled Provider tasks and routed
 // webhooks. Routed events include the target Connection in their durable
 // identity because one provider delivery may legitimately target several
-// independently-authorized accounts in the same Workspace.
-func insertProviderEvent(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, workspaceID, connectorKey, providerKey, connectionKey, ownerUserID string, event connector.BackgroundEvent, routed bool, now time.Time) (bool, error) {
+// independently-authorized accounts in the same Tenant.
+func insertProviderEvent(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, tenantID, connectorKey, providerKey, connectionKey, ownerUserID string, event connector.BackgroundEvent, routed bool, now time.Time) (bool, error) {
 	if err := event.Validate(); err != nil {
 		return false, err
 	}
@@ -30,14 +30,14 @@ func insertProviderEvent(ctx context.Context, database sqlhost.DBTX, dialect mod
 	if err != nil {
 		return false, err
 	}
-	eventID, err := entityid.Derive("intevt", "integration.provider-event", workspaceID, providerKey, externalID)
+	eventID, err := entityid.Derive("intevt", "integration.provider-event", tenantID, providerKey, externalID)
 	if err != nil {
 		return false, err
 	}
-	if err = guardSubjectWrite(ctx, database, dialect, subjectLifecycle, workspaceID, subjectFenceReference{"row", "_integration_events", eventID}, subjectFenceReference{"connection", "", connectionKey}); err != nil {
+	if err = guardSubjectWrite(ctx, database, dialect, subjectLifecycle, tenantID, subjectFenceReference{"row", "_integration_events", eventID}, subjectFenceReference{"connection", "", connectionKey}); err != nil {
 		return false, err
 	}
-	lookup, values, err := query.NewSelectBuilder(dialect, "_integration_events").Columns("event_id").Where(query.And(query.Equal("workspace_id", workspaceID), query.Equal("provider", providerKey), query.Equal("external_id", externalID))).Build()
+	lookup, values, err := query.NewSelectBuilder(dialect, "_integration_events").Columns("event_id").Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("provider", providerKey), query.Equal("external_id", externalID))).Build()
 	if err != nil {
 		return false, err
 	}
@@ -49,7 +49,7 @@ func insertProviderEvent(ctx context.Context, database sqlhost.DBTX, dialect mod
 	if lookupErr != sql.ErrNoRows {
 		return false, lookupErr
 	}
-	insert, values, err := query.NewInsertBuilder(dialect, "_integration_events").Columns("event_id", "workspace_id", "provider", "event_type", "external_id", "status", "payload_json", "mapping_key", "target_type", "execution_json", "error", "attempt_count", "next_retry_at", "last_attempt_at", "lease_owner", "lease_expires_at", "fencing_token", "received_at", "updated_at").Values(eventID, workspaceID, providerKey, event.EventType, externalID, "received", string(payload), "", "", "{}", nil, 0, int64(0), int64(0), "", int64(0), 0, now.UnixMilli(), now.UnixMilli()).Build()
+	insert, values, err := query.NewInsertBuilder(dialect, "_integration_events").Columns("event_id", "tenant_id", "provider", "event_type", "external_id", "status", "payload_json", "mapping_key", "target_type", "execution_json", "error", "attempt_count", "next_retry_at", "last_attempt_at", "lease_owner", "lease_expires_at", "fencing_token", "received_at", "updated_at").Values(eventID, tenantID, providerKey, event.EventType, externalID, "received", string(payload), "", "", "{}", nil, 0, int64(0), int64(0), "", int64(0), 0, now.UnixMilli(), now.UnixMilli()).Build()
 	if err != nil {
 		return false, err
 	}
@@ -59,8 +59,8 @@ func insertProviderEvent(ctx context.Context, database sqlhost.DBTX, dialect mod
 	return true, nil
 }
 
-func connectionOwnerUserID(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, workspaceID, connectionKey string) (string, error) {
-	statement, values, err := query.NewSelectBuilder(dialect, "_integration_connection_accounts").Columns("owner_user_id").Where(query.And(query.Equal("workspace_id", workspaceID), query.Equal("connection_key", connectionKey))).Limit(1).Build()
+func connectionOwnerUserID(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, tenantID, connectionKey string) (string, error) {
+	statement, values, err := query.NewSelectBuilder(dialect, "_integration_connection_accounts").Columns("owner_user_id").Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("connection_key", connectionKey))).Limit(1).Build()
 	if err != nil {
 		return "", err
 	}
@@ -72,7 +72,7 @@ func connectionOwnerUserID(ctx context.Context, database sqlhost.DBTX, dialect m
 	if err != nil && err != sql.ErrNoRows {
 		return "", err
 	}
-	statement, values, err = query.NewSelectBuilder(dialect, "_integration_connections").Columns("created_by").Where(query.And(query.Equal("workspace_id", workspaceID), query.Equal("connection_key", connectionKey))).Limit(1).Build()
+	statement, values, err = query.NewSelectBuilder(dialect, "_integration_connections").Columns("created_by").Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("connection_key", connectionKey))).Limit(1).Build()
 	if err != nil {
 		return "", err
 	}

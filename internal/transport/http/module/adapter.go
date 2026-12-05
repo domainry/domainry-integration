@@ -194,7 +194,7 @@ func (h *handler) listInvocations(w http.ResponseWriter, r *http.Request) {
 	}
 	params := r.URL.Query()
 	limit, _ := strconv.Atoi(params.Get("limit"))
-	values, err := h.operations.ListInvocations(r.Context(), integrationsdk.InvocationQuery{WorkspaceID: p.WorkspaceID, ConnectorKey: params.Get("connector_key"), ConnectionKey: params.Get("connection_key"), Operation: params.Get("operation"), Status: params.Get("status"), CreatedFrom: params.Get("created_from"), Limit: limit})
+	values, err := h.operations.ListInvocations(r.Context(), integrationsdk.InvocationQuery{TenantID: p.TenantID, ConnectorKey: params.Get("connector_key"), ConnectionKey: params.Get("connection_key"), Operation: params.Get("operation"), Status: params.Get("status"), CreatedFrom: params.Get("created_from"), Limit: limit})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "backend.integration.invocation_list_failed")
 		return
@@ -208,7 +208,7 @@ func (h *handler) getInvocation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "auth.principal_required")
 		return
 	}
-	value, err := h.operations.GetInvocation(r.Context(), p.WorkspaceID, r.PathValue("invocationID"))
+	value, err := h.operations.GetInvocation(r.Context(), p.TenantID, r.PathValue("invocationID"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "backend.integration.invocation_not_found")
 		return
@@ -222,7 +222,7 @@ func (h *handler) listEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "auth.principal_required")
 		return
 	}
-	values, err := h.operations.ListEvents(r.Context(), integrationsdk.EventQuery{WorkspaceID: p.WorkspaceID, Provider: r.URL.Query().Get("provider"), EventType: r.URL.Query().Get("event_type"), Status: r.URL.Query().Get("status")})
+	values, err := h.operations.ListEvents(r.Context(), integrationsdk.EventQuery{TenantID: p.TenantID, Provider: r.URL.Query().Get("provider"), EventType: r.URL.Query().Get("event_type"), Status: r.URL.Query().Get("status")})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "backend.integration.event_list_failed")
 		return
@@ -236,7 +236,7 @@ func (h *handler) getEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "auth.principal_required")
 		return
 	}
-	value, err := h.operations.GetEvent(r.Context(), p.WorkspaceID, r.PathValue("eventID"))
+	value, err := h.operations.GetEvent(r.Context(), p.TenantID, r.PathValue("eventID"))
 	if err != nil {
 		writeError(w, http.StatusNotFound, "backend.integration.event_not_found")
 		return
@@ -250,7 +250,7 @@ func (h *handler) replayEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "auth.principal_required")
 		return
 	}
-	value, err := h.operations.ReplayEvent(r.Context(), p.WorkspaceID, r.PathValue("eventID"))
+	value, err := h.operations.ReplayEvent(r.Context(), p.TenantID, r.PathValue("eventID"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "backend.integration.event_replay_failed")
 		return
@@ -264,7 +264,7 @@ func (h *handler) webhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "backend.integration.webhook_body_invalid")
 		return
 	}
-	receipt, err := h.operations.AcceptWebhook(r.Context(), integrationsdk.WebhookRequest{WorkspaceID: r.PathValue("workspaceID"), ConnectorKey: r.PathValue("connectorKey"), ConnectionKey: r.PathValue("connectionKey"), Headers: r.Header.Clone(), Query: r.URL.Query(), Body: body, ReceivedAt: time.Now().UTC()})
+	receipt, err := h.operations.AcceptWebhook(r.Context(), integrationsdk.WebhookRequest{TenantID: r.PathValue("tenantID"), ConnectorKey: r.PathValue("connectorKey"), ConnectionKey: r.PathValue("connectionKey"), Headers: r.Header.Clone(), Query: r.URL.Query(), Body: body, ReceivedAt: time.Now().UTC()})
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "backend.integration.webhook_rejected")
 		return
@@ -285,7 +285,7 @@ func (h *handler) routedWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	receipt, err := h.routedWebhooks.AcceptRoutedWebhook(r.Context(), integrationsdk.WebhookRequest{
-		WorkspaceID: r.PathValue("workspaceID"), ConnectorKey: r.PathValue("connectorKey"), ConnectionKey: r.PathValue("connectionKey"),
+		TenantID: r.PathValue("tenantID"), ConnectorKey: r.PathValue("connectorKey"), ConnectionKey: r.PathValue("connectionKey"),
 		Headers: r.Header.Clone(), Query: r.URL.Query(), Body: body, ReceivedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -307,7 +307,7 @@ func (h *handler) routedWebhook(w http.ResponseWriter, r *http.Request) {
 
 func requestPrincipal(r *http.Request) (identitysdk.Principal, bool) {
 	principal, ok := identitysdk.PrincipalFromContext(r.Context())
-	return principal, ok && principal.Known && strings.TrimSpace(principal.WorkspaceID) != "" && strings.TrimSpace(principal.UserID) != ""
+	return principal, ok && principal.Known && strings.TrimSpace(principal.TenantID) != "" && strings.TrimSpace(principal.UserID) != ""
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -338,7 +338,7 @@ func (h *handler) readiness(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "auth.principal_required")
 		return
 	}
-	value, err := h.subscriptions.Readiness(r.Context(), p.WorkspaceID)
+	value, err := h.subscriptions.Readiness(r.Context(), p.TenantID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "backend.integration.web_push_readiness_failed")
 		return
@@ -352,7 +352,7 @@ func (h *handler) list(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "auth.principal_required")
 		return
 	}
-	values, err := h.subscriptions.List(r.Context(), p.WorkspaceID, p.UserID)
+	values, err := h.subscriptions.List(r.Context(), p.TenantID, p.UserID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "backend.integration.web_push_list_failed")
 		return
@@ -370,7 +370,7 @@ func (h *handler) upsert(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	value, err := h.subscriptions.Upsert(r.Context(), p.WorkspaceID, p.UserID, strings.TrimSpace(r.PathValue("subscriptionID")), input)
+	value, err := h.subscriptions.Upsert(r.Context(), p.TenantID, p.UserID, strings.TrimSpace(r.PathValue("subscriptionID")), input)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "backend.integration.web_push_upsert_failed")
 		return
@@ -388,7 +388,7 @@ func (h *handler) revoke(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "backend.idempotency.key_required")
 		return
 	}
-	value, err := h.subscriptions.Revoke(r.Context(), p.WorkspaceID, p.UserID, strings.TrimSpace(r.PathValue("subscriptionID")))
+	value, err := h.subscriptions.Revoke(r.Context(), p.TenantID, p.UserID, strings.TrimSpace(r.PathValue("subscriptionID")))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "backend.integration.web_push_revoke_failed")
 		return
@@ -402,7 +402,7 @@ func (h *handler) cleanup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "auth.principal_required")
 		return
 	}
-	count, err := h.subscriptions.CleanupExpired(r.Context(), p.WorkspaceID)
+	count, err := h.subscriptions.CleanupExpired(r.Context(), p.TenantID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "backend.integration.web_push_cleanup_failed")
 		return

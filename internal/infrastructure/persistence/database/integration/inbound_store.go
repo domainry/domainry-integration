@@ -18,7 +18,7 @@ import (
 )
 
 func (s *OperationsStore) AcceptWebhook(ctx context.Context, request integrationmodel.WebhookRequest) (integrationmodel.WebhookReceipt, error) {
-	connection, err := s.delivery.connection(ctx, integrationmodel.DeliveryRequest{WorkspaceID: request.WorkspaceID, ConnectorKey: request.ConnectorKey, ConnectionKey: request.ConnectionKey})
+	connection, err := s.delivery.connection(ctx, integrationmodel.DeliveryRequest{TenantID: request.TenantID, ConnectorKey: request.ConnectorKey, ConnectionKey: request.ConnectionKey})
 	if err != nil {
 		return integrationmodel.WebhookReceipt{}, err
 	}
@@ -30,13 +30,13 @@ func (s *OperationsStore) AcceptWebhook(ctx context.Context, request integration
 	if !ok {
 		return integrationmodel.WebhookReceipt{}, fmt.Errorf("Integration provider %s/%s does not support webhooks", connection.ConnectorKey, connection.ProviderKey)
 	}
-	secrets, err := s.delivery.secrets.ResolveSecretReferences(ctx, request.WorkspaceID, connection.SecretRefs)
+	secrets, err := s.delivery.secrets.ResolveSecretReferences(ctx, request.TenantID, connection.SecretRefs)
 	if err != nil {
 		return integrationmodel.WebhookReceipt{}, err
 	}
 	verified, err := verifier.VerifyWebhook(ctx, connector.VerifyWebhookRequest{
 		ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey,
-		Connection: connector.Connection{Key: connection.Key, WorkspaceID: connection.WorkspaceID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs},
+		Connection: connector.Connection{Key: connection.Key, TenantID: connection.TenantID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs},
 		Headers:    request.Headers, Query: request.Query, Secrets: secrets, Body: append([]byte(nil), request.Body...), ReceivedAt: request.ReceivedAt,
 	})
 	if err != nil {
@@ -51,7 +51,7 @@ func (s *OperationsStore) AcceptWebhook(ctx context.Context, request integration
 	if strings.TrimSpace(verified.EventType) == "" || strings.TrimSpace(verified.ExternalID) == "" || !json.Valid(verified.Payload) {
 		return integrationmodel.WebhookReceipt{}, fmt.Errorf("Integration verified webhook event is incomplete")
 	}
-	ownerUserID, err := connectionOwnerUserID(ctx, s.database, s.dialect, request.WorkspaceID, request.ConnectionKey)
+	ownerUserID, err := connectionOwnerUserID(ctx, s.database, s.dialect, request.TenantID, request.ConnectionKey)
 	if err != nil {
 		return integrationmodel.WebhookReceipt{}, err
 	}
@@ -81,13 +81,13 @@ func (s *OperationsStore) AcceptWebhook(ctx context.Context, request integration
 func (s *OperationsStore) acceptWebhookNonce(ctx context.Context, request integrationmodel.WebhookRequest, nonce string) error {
 	nonce = strings.TrimSpace(nonce)
 	now := request.ReceivedAt.UTC()
-	statement, args, err := query.NewInsertBuilder(s.dialect, "_integration_webhook_nonces").Columns("workspace_id", "connector_key", "nonce", "request_timestamp", "created_at", "expires_at").Values(request.WorkspaceID, request.ConnectorKey, nonce, now.UnixMilli(), now.UnixMilli(), now.Add(15*time.Minute).UnixMilli()).Build()
+	statement, args, err := query.NewInsertBuilder(s.dialect, "_integration_webhook_nonces").Columns("tenant_id", "connector_key", "nonce", "request_timestamp", "created_at", "expires_at").Values(request.TenantID, request.ConnectorKey, nonce, now.UnixMilli(), now.UnixMilli(), now.Add(15*time.Minute).UnixMilli()).Build()
 	if err != nil {
 		return err
 	}
 	if _, err := s.database.ExecContext(ctx, statement, args...); err != nil {
 		var existing string
-		lookup, lookupArgs, lookupErr := query.NewSelectBuilder(s.dialect, "_integration_webhook_nonces").Columns("nonce").Where(query.And(query.Equal("workspace_id", request.WorkspaceID), query.Equal("connector_key", request.ConnectorKey), query.Equal("nonce", nonce))).Limit(1).Build()
+		lookup, lookupArgs, lookupErr := query.NewSelectBuilder(s.dialect, "_integration_webhook_nonces").Columns("nonce").Where(query.And(query.Equal("tenant_id", request.TenantID), query.Equal("connector_key", request.ConnectorKey), query.Equal("nonce", nonce))).Limit(1).Build()
 		if lookupErr == nil {
 			lookupErr = s.database.QueryRowContext(ctx, lookup, lookupArgs...).Scan(&existing)
 		}
@@ -100,38 +100,38 @@ func (s *OperationsStore) acceptWebhookNonce(ctx context.Context, request integr
 }
 
 func (s *OperationsStore) acceptEvent(ctx context.Context, request integrationmodel.WebhookRequest, providerKey string, verified connector.VerifiedWebhook) (integrationmodel.Event, bool, error) {
-	id, err := entityid.Derive("intevt", "integration.webhook-event", request.WorkspaceID, providerKey, verified.ExternalID)
+	id, err := entityid.Derive("intevt", "integration.webhook-event", request.TenantID, providerKey, verified.ExternalID)
 	if err != nil {
 		return integrationmodel.Event{}, false, err
 	}
-	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, request.WorkspaceID, subjectFenceReference{"row", "_integration_events", id}, subjectFenceReference{"connection", "", request.ConnectionKey}); err != nil {
+	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, request.TenantID, subjectFenceReference{"row", "_integration_events", id}, subjectFenceReference{"connection", "", request.ConnectionKey}); err != nil {
 		return integrationmodel.Event{}, false, err
 	}
-	if existing, err := s.GetEvent(ctx, request.WorkspaceID, id); err == nil {
+	if existing, err := s.GetEvent(ctx, request.TenantID, id); err == nil {
 		existing.ConnectorKey, existing.ConnectionKey = request.ConnectorKey, request.ConnectionKey
 		return existing, false, nil
 	}
 	now := request.ReceivedAt.UTC()
-	statement, args, err := query.NewInsertBuilder(s.dialect, "_integration_events").Columns("event_id", "workspace_id", "provider", "event_type", "external_id", "status", "payload_json", "mapping_key", "target_type", "execution_json", "error", "attempt_count", "next_retry_at", "last_attempt_at", "lease_owner", "lease_expires_at", "fencing_token", "received_at", "updated_at").Values(id, request.WorkspaceID, providerKey, verified.EventType, verified.ExternalID, "received", string(verified.Payload), "", "", "{}", nil, 0, int64(0), int64(0), "", int64(0), 0, now.UnixMilli(), now.UnixMilli()).Build()
+	statement, args, err := query.NewInsertBuilder(s.dialect, "_integration_events").Columns("event_id", "tenant_id", "provider", "event_type", "external_id", "status", "payload_json", "mapping_key", "target_type", "execution_json", "error", "attempt_count", "next_retry_at", "last_attempt_at", "lease_owner", "lease_expires_at", "fencing_token", "received_at", "updated_at").Values(id, request.TenantID, providerKey, verified.EventType, verified.ExternalID, "received", string(verified.Payload), "", "", "{}", nil, 0, int64(0), int64(0), "", int64(0), 0, now.UnixMilli(), now.UnixMilli()).Build()
 	if err != nil {
 		return integrationmodel.Event{}, false, err
 	}
 	if _, err := s.database.ExecContext(ctx, statement, args...); err != nil {
-		if existing, readErr := s.GetEvent(ctx, request.WorkspaceID, id); readErr == nil {
+		if existing, readErr := s.GetEvent(ctx, request.TenantID, id); readErr == nil {
 			return existing, false, nil
 		}
 		return integrationmodel.Event{}, false, fmt.Errorf("accept Integration event: %w", err)
 	}
-	event, err := s.GetEvent(ctx, request.WorkspaceID, id)
+	event, err := s.GetEvent(ctx, request.TenantID, id)
 	event.ConnectorKey, event.ConnectionKey = request.ConnectorKey, request.ConnectionKey
 	return event, true, err
 }
 
 func (s *OperationsStore) ListEvents(ctx context.Context, filter integrationmodel.EventQuery) ([]integrationmodel.Event, error) {
-	if strings.TrimSpace(filter.WorkspaceID) == "" {
-		return nil, fmt.Errorf("Integration event workspace is required")
+	if strings.TrimSpace(filter.TenantID) == "" {
+		return nil, fmt.Errorf("Integration event tenant is required")
 	}
-	where, err := scopedWhere(ctx, strings.TrimSpace(filter.WorkspaceID), "", "")
+	where, err := scopedWhere(ctx, strings.TrimSpace(filter.TenantID), "", "")
 	if err != nil {
 		return nil, err
 	}
@@ -165,8 +165,8 @@ func (s *OperationsStore) ListEvents(ctx context.Context, filter integrationmode
 	return values, rows.Err()
 }
 
-func (s *OperationsStore) GetEvent(ctx context.Context, workspaceID, id string) (integrationmodel.Event, error) {
-	where, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "", "", query.Equal("event_id", strings.TrimSpace(id)))
+func (s *OperationsStore) GetEvent(ctx context.Context, tenantID, id string) (integrationmodel.Event, error) {
+	where, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "", "", query.Equal("event_id", strings.TrimSpace(id)))
 	if err != nil {
 		return integrationmodel.Event{}, err
 	}
@@ -181,14 +181,14 @@ func (s *OperationsStore) GetEvent(ctx context.Context, workspaceID, id string) 
 	return value, err
 }
 
-func (s *OperationsStore) ReplayEvent(ctx context.Context, workspaceID, id string) (integrationmodel.Event, error) {
-	workspaceID, id = strings.TrimSpace(workspaceID), strings.TrimSpace(id)
+func (s *OperationsStore) ReplayEvent(ctx context.Context, tenantID, id string) (integrationmodel.Event, error) {
+	tenantID, id = strings.TrimSpace(tenantID), strings.TrimSpace(id)
 	tx, err := s.transactions.BeginTx(ctx, nil)
 	if err != nil {
 		return integrationmodel.Event{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	where, err := scopedWhere(ctx, workspaceID, "", "", query.Equal("event_id", id))
+	where, err := scopedWhere(ctx, tenantID, "", "", query.Equal("event_id", id))
 	if err != nil {
 		return integrationmodel.Event{}, err
 	}
@@ -204,7 +204,7 @@ func (s *OperationsStore) ReplayEvent(ctx context.Context, workspaceID, id strin
 		return event, err
 	}
 	now := time.Now().UTC()
-	statement, args, err = query.NewUpdateBuilder(s.dialect, "_integration_events").Set("status", "received").Set("error", "").Set("next_retry_at", int64(0)).Set("updated_at", now.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, workspaceID, "_integration_events", id), where)).Build()
+	statement, args, err = query.NewUpdateBuilder(s.dialect, "_integration_events").Set("status", "received").Set("error", "").Set("next_retry_at", int64(0)).Set("updated_at", now.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, tenantID, "_integration_events", id), where)).Build()
 	if err != nil {
 		return event, err
 	}
@@ -223,7 +223,7 @@ func (s *OperationsStore) ReplayEvent(ctx context.Context, workspaceID, id strin
 }
 
 func eventColumns() []string {
-	return []string{"event_id", "workspace_id", "provider", "event_type", "external_id", "status", "payload_json", "execution_json", "error", "attempt_count", "next_retry_at", "last_attempt_at", "received_at", "updated_at"}
+	return []string{"event_id", "tenant_id", "provider", "event_type", "external_id", "status", "payload_json", "execution_json", "error", "attempt_count", "next_retry_at", "last_attempt_at", "received_at", "updated_at"}
 }
 
 func scanEvent(row rowScanner) (integrationmodel.Event, error) {
@@ -231,7 +231,7 @@ func scanEvent(row rowScanner) (integrationmodel.Event, error) {
 	var errorText sql.NullString
 	var payload, execution string
 	var nextRetryAt, lastAttemptAt, receivedAt, updatedAt int64
-	err := row.Scan(&value.EventID, &value.WorkspaceID, &value.Provider, &value.EventType, &value.ExternalID, &value.Status, &payload, &execution, &errorText, &value.AttemptCount, &nextRetryAt, &lastAttemptAt, &receivedAt, &updatedAt)
+	err := row.Scan(&value.EventID, &value.TenantID, &value.Provider, &value.EventType, &value.ExternalID, &value.Status, &payload, &execution, &errorText, &value.AttemptCount, &nextRetryAt, &lastAttemptAt, &receivedAt, &updatedAt)
 	if err != nil {
 		return value, err
 	}
@@ -346,7 +346,7 @@ func (s *OperationsStore) processEvent(ctx context.Context, event integrationmod
 	}
 	if identitySubject != "" {
 		principal.ExternalName = identityName
-		if identity, ok := s.resolveExternalIdentity(ctx, event.WorkspaceID, identityProvider, identitySubject); ok {
+		if identity, ok := s.resolveExternalIdentity(ctx, event.TenantID, identityProvider, identitySubject); ok {
 			principal.ActorID, principal.RoleKey = identity.ActorID, identity.RoleKey
 			principal.OwnerUserID = ""
 		} else if strings.TrimSpace(mapping.ExternalIdentity.SubjectPath) != "" || mapping.ExternalIdentity.OnUnmapped != "" {
@@ -355,11 +355,11 @@ func (s *OperationsStore) processEvent(ctx context.Context, event integrationmod
 			return event, err
 		}
 	}
-	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, event.WorkspaceID, subjectFenceReference{"row", "_integration_events", event.EventID}, subjectFenceReference{"subject", "", principal.ActorID}); err != nil {
+	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, event.TenantID, subjectFenceReference{"row", "_integration_events", event.EventID}, subjectFenceReference{"subject", "", principal.ActorID}); err != nil {
 		return event, err
 	}
 	receipt, triggerErr := s.triggers.Trigger(ctx, integrationsdk.TriggerRequest{
-		EventID: event.EventID, WorkspaceID: event.WorkspaceID, MappingKey: mapping.Key, MappingRevision: integrationEventMappingRevision(mapping), IdempotencyKey: event.EventID + ":" + mapping.Key,
+		EventID: event.EventID, TenantID: event.TenantID, MappingKey: mapping.Key, MappingRevision: integrationEventMappingRevision(mapping), IdempotencyKey: event.EventID + ":" + mapping.Key,
 		Source: integrationsdk.TriggerSource{Provider: event.Provider, EventType: event.EventType, ExternalID: event.ExternalID, ReceivedAt: event.ReceivedAt},
 		Target: integrationsdk.TriggerTarget{
 			Type: mapping.TargetType, WorkflowKey: mapping.WorkflowKey, AutomationRuleKey: mapping.AutomationRuleKey, ObjectKey: objectKey, RecordID: recordID, ActionKey: actionKey,
@@ -405,7 +405,7 @@ func integrationEventMappingRevision(mapping integrationmodel.EventMappingRequir
 }
 
 func (s *OperationsStore) eventMapping(ctx context.Context, event integrationmodel.Event) (integrationmodel.EventMappingRequirement, bool, error) {
-	mappings, err := listEventMappingDefinitions(ctx, s.definitions, event.WorkspaceID)
+	mappings, err := listEventMappingDefinitions(ctx, s.definitions, event.TenantID)
 	if err != nil {
 		return integrationmodel.EventMappingRequirement{}, false, err
 	}
@@ -421,18 +421,18 @@ func (s *OperationsStore) eventMapping(ctx context.Context, event integrationmod
 func (s *OperationsStore) updateEventStatus(ctx context.Context, event integrationmodel.Event, status, errorText string) (integrationmodel.Event, error) {
 	now := time.Now().UTC()
 	builder := s.eventStatusMutation(event, status, errorText, now)
-	where, err := scopedWhere(ctx, event.WorkspaceID, "", "", query.Equal("event_id", event.EventID))
+	where, err := scopedWhere(ctx, event.TenantID, "", "", query.Equal("event_id", event.EventID))
 	if err != nil {
 		return event, err
 	}
-	statement, args, err := builder.Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, event.WorkspaceID, "_integration_events", event.EventID), where)).Build()
+	statement, args, err := builder.Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, event.TenantID, "_integration_events", event.EventID), where)).Build()
 	if err != nil {
 		return event, err
 	}
 	if _, err := s.database.ExecContext(ctx, statement, args...); err != nil {
 		return event, err
 	}
-	return s.GetEvent(ctx, event.WorkspaceID, event.EventID)
+	return s.GetEvent(ctx, event.TenantID, event.EventID)
 }
 
 func (s *OperationsStore) eventStatusMutation(event integrationmodel.Event, status, errorText string, now time.Time) *query.UpdateBuilder {
@@ -473,11 +473,11 @@ func (s *OperationsStore) persistExecutionReceipt(ctx context.Context, event int
 		return err
 	}
 	now := time.Now().UTC().UnixMilli()
-	where, err := scopedWhere(ctx, event.WorkspaceID, "", "", query.Equal("event_id", event.EventID))
+	where, err := scopedWhere(ctx, event.TenantID, "", "", query.Equal("event_id", event.EventID))
 	if err != nil {
 		return err
 	}
-	statement, values, err := query.NewUpdateBuilder(s.dialect, "_integration_events").Set("mapping_key", mapping.Key).Set("target_type", mapping.TargetType).Set("execution_json", string(payload)).Set("updated_at", now).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, event.WorkspaceID, "_integration_events", event.EventID), where)).Build()
+	statement, values, err := query.NewUpdateBuilder(s.dialect, "_integration_events").Set("mapping_key", mapping.Key).Set("target_type", mapping.TargetType).Set("execution_json", string(payload)).Set("updated_at", now).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, event.TenantID, "_integration_events", event.EventID), where)).Build()
 	if err != nil {
 		return err
 	}
@@ -530,13 +530,13 @@ func unmarshalRuntimeExecutionReceipt(raw []byte, value *integrationmodel.Runtim
 	return nil
 }
 
-func (s *OperationsStore) resolveExternalIdentity(ctx context.Context, workspaceID, provider, subject string) (integrationsdk.ExternalIdentity, bool) {
-	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_external_identities").Columns("identity_key", "workspace_id", "provider", "external_subject", "actor_id", "role_key", "status").Where(query.And(query.Equal("workspace_id", workspaceID), query.Equal("provider", provider), query.Equal("external_subject", subject), query.Equal("status", "active"))).Build()
+func (s *OperationsStore) resolveExternalIdentity(ctx context.Context, tenantID, provider, subject string) (integrationsdk.ExternalIdentity, bool) {
+	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_external_identities").Columns("identity_key", "tenant_id", "provider", "external_subject", "actor_id", "role_key", "status").Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("provider", provider), query.Equal("external_subject", subject), query.Equal("status", "active"))).Build()
 	if err != nil {
 		return integrationsdk.ExternalIdentity{}, false
 	}
 	var value integrationsdk.ExternalIdentity
-	if s.database.QueryRowContext(ctx, statement, args...).Scan(&value.Key, &value.WorkspaceID, &value.Provider, &value.ExternalSubject, &value.ActorID, &value.RoleKey, &value.Status) != nil {
+	if s.database.QueryRowContext(ctx, statement, args...).Scan(&value.Key, &value.TenantID, &value.Provider, &value.ExternalSubject, &value.ActorID, &value.RoleKey, &value.Status) != nil {
 		return integrationsdk.ExternalIdentity{}, false
 	}
 	return value, true

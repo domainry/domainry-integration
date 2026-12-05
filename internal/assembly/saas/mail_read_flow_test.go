@@ -155,11 +155,11 @@ func TestMailReadOAuthHTTPModuleSaaSAndRestart(t *testing.T) {
 				if vendor == "microsoft" {
 					config = map[string]any{"token_url": upstream.URL + "/token", "graph_base_url": upstream.URL + "/v1.0", "tenant_id": "tenant"}
 				}
-				_, err := f.binding.(sdk.OAuthApplicationsBinding).OAuthApplications().UpsertOAuthApplication(t.Context(), "workspace-a", "mail", "admin", sdk.OAuthApplicationInput{ConnectorKey: connectorKey, ProviderKey: providerKey, Name: "Mail", ClientID: "client", ClientSecret: "private-client-secret", RedirectURI: "https://product.example.test/callback", Scopes: []string{scope, basic}, ConnectionConfig: config, Enabled: true})
+				_, err := f.binding.(sdk.OAuthApplicationsBinding).OAuthApplications().UpsertOAuthApplication(t.Context(), "tenant-a", "mail", "admin", sdk.OAuthApplicationInput{ConnectorKey: connectorKey, ProviderKey: providerKey, Name: "Mail", ClientID: "client", ClientSecret: "private-client-secret", RedirectURI: "https://product.example.test/callback", Scopes: []string{scope, basic}, ConnectionConfig: config, Enabled: true})
 				if err != nil {
 					t.Fatal(err)
 				}
-				subject := sdk.ConnectionAccountSubject{WorkspaceID: "workspace-a", UserID: "user-a", Access: sdk.ConnectionAccountAccess{Personal: true}}
+				subject := sdk.ConnectionAccountSubject{TenantID: "tenant-a", UserID: "user-a", Access: sdk.ConnectionAccountAccess{Personal: true}}
 				connect := func(scope string) string {
 					t.Helper()
 					granted.Store(scope)
@@ -265,7 +265,7 @@ func TestMailReadOAuthHTTPModuleSaaSAndRestart(t *testing.T) {
 				if !basicList.PayloadAvailable || len(page.Items) != 1 {
 					t.Fatal("basic scope lost header listing", page)
 				}
-				invocations, err := f.binding.(sdk.OperationsBinding).Operations().ListInvocations(t.Context(), sdk.InvocationQuery{WorkspaceID: "workspace-a"})
+				invocations, err := f.binding.(sdk.OperationsBinding).Operations().ListInvocations(t.Context(), sdk.InvocationQuery{TenantID: "tenant-a"})
 				if err != nil {
 					t.Fatal(err)
 				}

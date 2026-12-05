@@ -43,7 +43,7 @@ func TestProviderTraceHTTPAcceptance(t *testing.T) {
 	delivery := NewDeliveryStore(database, dialect, deliveryTestProviders{provider: provider}, emptyDeliveryTestSecrets{})
 	management := NewManagementStore(database, dialect, nil, delivery)
 	handler := telemetry.HTTPRoute("PUT /integration/v1/connections/{connection}", http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if _, upsertErr := management.UpsertConnection(request.Context(), "workspace-a", "primary", "admin", connectionInputForTraceTest()); upsertErr != nil {
+		if _, upsertErr := management.UpsertConnection(request.Context(), "tenant-a", "primary", "admin", connectionInputForTraceTest()); upsertErr != nil {
 			http.Error(writer, upsertErr.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -70,7 +70,7 @@ func TestProviderTraceHTTPAcceptance(t *testing.T) {
 	}
 	var executionID, status string
 	var attempt int
-	if err = database.QueryRowContext(t.Context(), `SELECT trace_execution_id,status,trace_attempt FROM _integration_provider_runs WHERE workspace_id=? AND run_kind=? AND run_key=?`, "workspace-a", providerRunKindState, "poll").Scan(&executionID, &status, &attempt); err != nil {
+	if err = database.QueryRowContext(t.Context(), `SELECT trace_execution_id,status,trace_attempt FROM _integration_provider_runs WHERE tenant_id=? AND run_kind=? AND run_key=?`, "tenant-a", providerRunKindState, "poll").Scan(&executionID, &status, &attempt); err != nil {
 		t.Fatal(err)
 	}
 	traceID := strings.TrimSpace(response.Header.Get(telemetry.RequestIDHeader))

@@ -136,21 +136,21 @@ func SynchronizeEventMappingDefinitions(ctx context.Context, definitions metadat
 	if definitions == nil {
 		return fmt.Errorf("Integration shared Definition store is unavailable")
 	}
-	byWorkspace := map[string][]integrationmodel.EventMappingRequirement{}
+	byTenant := map[string][]integrationmodel.EventMappingRequirement{}
 	for _, requirement := range requirements {
 		if err := requirement.Validate(); err != nil {
 			return err
 		}
-		workspaceID := strings.TrimSpace(requirement.WorkspaceID)
-		byWorkspace[workspaceID] = append(byWorkspace[workspaceID], requirement)
+		tenantID := strings.TrimSpace(requirement.TenantID)
+		byTenant[tenantID] = append(byTenant[tenantID], requirement)
 	}
-	for workspaceID, workspaceRequirements := range byWorkspace {
-		sort.Slice(workspaceRequirements, func(i, j int) bool { return workspaceRequirements[i].Key < workspaceRequirements[j].Key })
+	for tenantID, tenantRequirements := range byTenant {
+		sort.Slice(tenantRequirements, func(i, j int) bool { return tenantRequirements[i].Key < tenantRequirements[j].Key })
 		snapshot := metadatasdk.ProjectionSnapshot{
 			Owner: metadatasdk.DefinitionOwnerIntegration, SchemaVersion: integrationEventMappingSchemaVersion,
-			SourceKind: "manifest_requirement", SourceID: workspaceID, Name: "Integration event mappings",
+			SourceKind: "manifest_requirement", SourceID: tenantID, Name: "Integration event mappings",
 		}
-		for _, requirement := range workspaceRequirements {
+		for _, requirement := range tenantRequirements {
 			if !requirement.Enabled {
 				continue
 			}
@@ -161,14 +161,14 @@ func SynchronizeEventMappingDefinitions(ctx context.Context, definitions metadat
 			digest := sha256.Sum256(payload)
 			snapshot.Definitions = append(snapshot.Definitions, metadatasdk.Definition{
 				Owner: metadatasdk.DefinitionOwnerIntegration, ResourceType: integrationEventMappingDefinitionKind,
-				ResourceKey: integrationEventMappingDefinitionKey(workspaceID, requirement.Key), ObjectKey: workspaceID, Name: requirement.Key,
+				ResourceKey: integrationEventMappingDefinitionKey(tenantID, requirement.Key), ObjectKey: tenantID, Name: requirement.Key,
 				Payload: payload, SchemaVersion: integrationEventMappingSchemaVersion, SchemaHash: hex.EncodeToString(digest[:]),
-				SourceKind: "manifest_requirement", SourceID: workspaceID, PublishedBy: "integration_requirements",
+				SourceKind: "manifest_requirement", SourceID: tenantID, PublishedBy: "integration_requirements",
 			})
 		}
 		revisionPayload, err := json.Marshal(snapshot.Definitions)
 		if err != nil {
-			return fmt.Errorf("encode Integration event mapping revision for workspace %q: %w", workspaceID, err)
+			return fmt.Errorf("encode Integration event mapping revision for tenant %q: %w", tenantID, err)
 		}
 		revision := sha256.Sum256(revisionPayload)
 		snapshot.SchemaVersion = integrationEventMappingSchemaVersion + "-" + hex.EncodeToString(revision[:16])
@@ -176,24 +176,24 @@ func SynchronizeEventMappingDefinitions(ctx context.Context, definitions metadat
 			snapshot.Definitions[index].SchemaVersion = snapshot.SchemaVersion
 		}
 		if err := definitions.ReplaceSourceSnapshot(ctx, snapshot); err != nil {
-			return fmt.Errorf("replace Integration event mappings for workspace %q: %w", workspaceID, err)
+			return fmt.Errorf("replace Integration event mappings for tenant %q: %w", tenantID, err)
 		}
 	}
 	return nil
 }
 
-func integrationEventMappingDefinitionKey(workspaceID, key string) string {
-	workspaceHash := sha256.Sum256([]byte(strings.TrimSpace(workspaceID)))
+func integrationEventMappingDefinitionKey(tenantID, key string) string {
+	tenantHash := sha256.Sum256([]byte(strings.TrimSpace(tenantID)))
 	keyHash := sha256.Sum256([]byte(strings.TrimSpace(key)))
-	return "workspace:" + hex.EncodeToString(workspaceHash[:8]) + ":event-mapping:" + hex.EncodeToString(keyHash[:16])
+	return "tenant:" + hex.EncodeToString(tenantHash[:8]) + ":event-mapping:" + hex.EncodeToString(keyHash[:16])
 }
 
-func listEventMappingDefinitions(ctx context.Context, definitions metadatasdk.DefinitionStore, workspaceID string) ([]integrationmodel.EventMappingRequirement, error) {
+func listEventMappingDefinitions(ctx context.Context, definitions metadatasdk.DefinitionStore, tenantID string) ([]integrationmodel.EventMappingRequirement, error) {
 	if definitions == nil {
 		return nil, fmt.Errorf("Integration shared Definition store is unavailable")
 	}
 	values, err := definitions.List(ctx, metadatasdk.DefinitionQuery{
-		Owner: metadatasdk.DefinitionOwnerIntegration, ResourceType: integrationEventMappingDefinitionKind, SourceID: strings.TrimSpace(workspaceID),
+		Owner: metadatasdk.DefinitionOwnerIntegration, ResourceType: integrationEventMappingDefinitionKind, SourceID: strings.TrimSpace(tenantID),
 	})
 	if err != nil {
 		return nil, err
@@ -204,7 +204,7 @@ func listEventMappingDefinitions(ctx context.Context, definitions metadatasdk.De
 		if err := json.Unmarshal(value.Payload, &mapping); err != nil {
 			return nil, fmt.Errorf("decode Integration event mapping Definition %q: %w", value.ResourceKey, err)
 		}
-		if mapping.WorkspaceID != strings.TrimSpace(workspaceID) || !mapping.Enabled {
+		if mapping.TenantID != strings.TrimSpace(tenantID) || !mapping.Enabled {
 			return nil, fmt.Errorf("Integration event mapping Definition %q identity is invalid", value.ResourceKey)
 		}
 		result = append(result, mapping)

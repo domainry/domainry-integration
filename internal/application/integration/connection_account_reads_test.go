@@ -27,14 +27,14 @@ func (s accountReadCallsStub) Call(context.Context, model.ProviderCallRequest) (
 func TestAccountReadPreservesOnlyValidatedProviderFailureContract(t *testing.T) {
 	const contract = "574d2b2142e2bb2438d348f111ae843ed07e7de7f6a6b0cfc7852fb0b39bf33d"
 	access := model.ConnectionAccountReadAccess{Source: model.ConnectionAccountReadSource{
-		WorkspaceID: "workspace-a", ConnectionKey: "connection-a", ConnectorKey: "appointment_scheduling", ProviderKey: "feishu_calendar",
+		TenantID: "tenant-a", ConnectionKey: "connection-a", ConnectorKey: "appointment_scheduling", ProviderKey: "feishu_calendar",
 		AccountUpdatedAt: "2026-09-29T14:34:47Z", Operation: "fetch_meeting_content", ContractSHA256: contract,
 	}}
 	service := NewAccountReadService(accountReadAuthorityStub{access: access}, accountReadCallsStub{
 		err: connector.RetryableError("feishu_calendar.http_error", errors.New("provider body with customer data")),
 	})
 	_, err := service.ReadConnectionAccount(t.Context(), model.ConnectionAccountSubject{
-		WorkspaceID: "workspace-a", UserID: "user-a", Access: model.ConnectionAccountAccess{Personal: true},
+		TenantID: "tenant-a", UserID: "user-a", Access: model.ConnectionAccountAccess{Personal: true},
 	}, "connection-a", model.ConnectionAccountReadRequest{
 		RequestID: "request-a", Operation: "fetch_meeting_content", ContractSHA256: contract, Payload: []byte(`{"meeting_no":"123456789"}`),
 	})
@@ -48,12 +48,12 @@ func TestAccountReadPreservesOnlyValidatedProviderFailureContract(t *testing.T) 
 func TestAccountReadStillRedactsUnclassifiedFailures(t *testing.T) {
 	const contract = "574d2b2142e2bb2438d348f111ae843ed07e7de7f6a6b0cfc7852fb0b39bf33d"
 	access := model.ConnectionAccountReadAccess{Source: model.ConnectionAccountReadSource{
-		WorkspaceID: "workspace-a", ConnectionKey: "connection-a", ConnectorKey: "appointment_scheduling", ProviderKey: "feishu_calendar",
+		TenantID: "tenant-a", ConnectionKey: "connection-a", ConnectorKey: "appointment_scheduling", ProviderKey: "feishu_calendar",
 		AccountUpdatedAt: "2026-09-29T14:34:47Z", Operation: "fetch_meeting_content", ContractSHA256: contract,
 	}}
 	service := NewAccountReadService(accountReadAuthorityStub{access: access}, accountReadCallsStub{err: errors.New("provider body with customer data")})
 	_, err := service.ReadConnectionAccount(t.Context(), model.ConnectionAccountSubject{
-		WorkspaceID: "workspace-a", UserID: "user-a", Access: model.ConnectionAccountAccess{Personal: true},
+		TenantID: "tenant-a", UserID: "user-a", Access: model.ConnectionAccountAccess{Personal: true},
 	}, "connection-a", model.ConnectionAccountReadRequest{
 		RequestID: "request-a", Operation: "fetch_meeting_content", ContractSHA256: contract, Payload: []byte(`{}`),
 	})

@@ -63,14 +63,14 @@ func TestConnectionAccountSaaSProductAuthorizationSurvivesRemoteBoundaryAndResta
 		adapter := binding.(modulehttp.Provider).HTTPAdapters()[0]
 		product = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			p := saasAccountPrincipal("workspace-a", "user-a", false)
+			p := saasAccountPrincipal("tenant-a", "user-a", false)
 			switch token {
 			case "user-b":
-				p = saasAccountPrincipal("workspace-a", "user-b", false)
+				p = saasAccountPrincipal("tenant-a", "user-b", false)
 			case "shared-reader":
-				p = saasAccountPrincipal("workspace-a", "user-a", true)
-			case "other-workspace":
-				p = saasAccountPrincipal("workspace-b", "user-a", true)
+				p = saasAccountPrincipal("tenant-a", "user-a", true)
+			case "other-tenant":
+				p = saasAccountPrincipal("tenant-b", "user-a", true)
 			case "denied":
 				p.AccessBundle.DataPolicies = append(p.AccessBundle.DataPolicies, identitysdk.DataPolicy{Key: "deny-get", Resource: "integration.connection_accounts", Action: "get", Effect: identitysdk.EffectDeny, DataScopes: []identitysdk.DataScope{identitysdk.DataScopeOwner}, Predicate: identitysdk.Predicate{Fact: "owner_user_id", Operator: identitysdk.OperatorEqual, Value: "$subject.id"}})
 			case "user-a":
@@ -99,11 +99,11 @@ func TestConnectionAccountSaaSProductAuthorizationSurvivesRemoteBoundaryAndResta
 	for _, item := range []struct {
 		key, owner string
 		scope      integrationsdk.ConnectionAccountScope
-	}{{"personal-a", "user-a", integrationsdk.ConnectionAccountScopePersonal}, {"personal-b", "user-b", integrationsdk.ConnectionAccountScopePersonal}, {"workspace", "", integrationsdk.ConnectionAccountScopeWorkspace}} {
-		if _, err := management.UpsertConnection(t.Context(), "workspace-a", item.key, "provisioner", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "probe", Name: item.key, Status: "active"}); err != nil {
+	}{{"personal-a", "user-a", integrationsdk.ConnectionAccountScopePersonal}, {"personal-b", "user-b", integrationsdk.ConnectionAccountScopePersonal}, {"tenant", "", integrationsdk.ConnectionAccountScopeTenant}} {
+		if _, err := management.UpsertConnection(t.Context(), "tenant-a", item.key, "provisioner", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "probe", Name: item.key, Status: "active"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := admin.RegisterConnectionAccount(t.Context(), "workspace-a", item.key, "provisioner", integrationsdk.ConnectionAccountRegistration{Scope: item.scope, OwnerUserID: item.owner}); err != nil {
+		if _, err := admin.RegisterConnectionAccount(t.Context(), "tenant-a", item.key, "provisioner", integrationsdk.ConnectionAccountRegistration{Scope: item.scope, OwnerUserID: item.owner}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -137,7 +137,7 @@ func TestConnectionAccountSaaSProductAuthorizationSurvivesRemoteBoundaryAndResta
 	}
 	list := func(token string, want int) {
 		t.Helper()
-		raw := request(token, "GET", "/integration/connection-accounts?user_id=user-b&workspace_id=workspace-b&allow_personal=true&allow_workspace=true", nil, 200)
+		raw := request(token, "GET", "/integration/connection-accounts?user_id=user-b&tenant_id=tenant-b&allow_personal=true&allow_tenant=true", nil, 200)
 		var result struct {
 			Accounts []integrationsdk.ConnectionAccount `json:"accounts"`
 		}
@@ -148,7 +148,7 @@ func TestConnectionAccountSaaSProductAuthorizationSurvivesRemoteBoundaryAndResta
 	list("user-a", 1)
 	list("user-b", 1)
 	list("shared-reader", 2)
-	list("other-workspace", 0)
+	list("other-tenant", 0)
 	request("missing", "GET", "/integration/connection-accounts", nil, 401)
 	request("user-a", "GET", "/integration/connection-accounts/personal-b", nil, 400)
 	request("denied", "GET", "/integration/connection-accounts/personal-a", nil, 400)
@@ -163,12 +163,12 @@ func TestConnectionAccountSaaSProductAuthorizationSurvivesRemoteBoundaryAndResta
 	open()
 	list("user-a", 1)
 	list("shared-reader", 2)
-	raw := request("shared-reader", "GET", "/integration/connection-accounts/workspace", nil, 200)
-	var workspace integrationsdk.ConnectionAccount
-	if err := json.Unmarshal(raw, &workspace); err != nil {
+	raw := request("shared-reader", "GET", "/integration/connection-accounts/tenant", nil, 200)
+	var tenant integrationsdk.ConnectionAccount
+	if err := json.Unmarshal(raw, &tenant); err != nil {
 		t.Fatal(err)
 	}
-	request("shared-reader", "POST", "/integration/connection-accounts/workspace/revoke", map[string]any{"expected_updated_at": workspace.UpdatedAt}, 400)
+	request("shared-reader", "POST", "/integration/connection-accounts/tenant/revoke", map[string]any{"expected_updated_at": tenant.UpdatedAt}, 400)
 	request("user-b", "POST", "/integration/connection-accounts/personal-a/revoke", map[string]any{"expected_updated_at": result.Account.UpdatedAt}, 400)
 	revoked := request("user-a", "POST", "/integration/connection-accounts/personal-a/revoke", map[string]any{"expected_updated_at": result.Account.UpdatedAt}, 200)
 	replay := request("user-a", "POST", "/integration/connection-accounts/personal-a/revoke", map[string]any{"expected_updated_at": result.Account.UpdatedAt}, 200)
@@ -179,7 +179,7 @@ func TestConnectionAccountSaaSProductAuthorizationSurvivesRemoteBoundaryAndResta
 	open()
 	request("user-a", "POST", "/integration/connection-accounts/personal-a/test", map[string]any{}, 400)
 	// The backend is a credentialed service boundary, never a browser endpoint.
-	unauthorized, err := backend.Client().Get(backend.URL + "/integration/v1/connection-accounts?workspace_id=workspace-a&user_id=user-a&allow_workspace=true")
+	unauthorized, err := backend.Client().Get(backend.URL + "/integration/v1/connection-accounts?tenant_id=tenant-a&user_id=user-a&allow_tenant=true")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,8 +190,8 @@ func TestConnectionAccountSaaSProductAuthorizationSurvivesRemoteBoundaryAndResta
 	t.Log("Product HTTP -> SDK remote -> authenticated SaaS HTTP -> SQLite: exact per-action ownership authorization, forged input, explicit deny, safe diagnostics, two host restarts and revoke replay passed")
 }
 
-func saasAccountPrincipal(workspace, user string, sharedRead bool) identitysdk.Principal {
-	bundle := &identitysdk.AccessBundle{ContractVersion: identitysdk.CurrentPolicyBundleVersion, AuthorizationRevision: "account-test-1", ExpiresAt: time.Now().UTC().Add(time.Hour), Subject: identitysdk.Subject{WorkspaceID: identitysdk.WorkspaceID(workspace), SubjectID: identitysdk.SubjectID(user)}}
+func saasAccountPrincipal(tenant, user string, sharedRead bool) identitysdk.Principal {
+	bundle := &identitysdk.AccessBundle{ContractVersion: identitysdk.CurrentPolicyBundleVersion, AuthorizationRevision: "account-test-1", ExpiresAt: time.Now().UTC().Add(time.Hour), Subject: identitysdk.Subject{TenantID: identitysdk.TenantID(tenant), SubjectID: identitysdk.SubjectID(user)}}
 	for _, action := range []string{"list", "get", "test", "revoke"} {
 		scope := identitysdk.DataScopeOwner
 		predicate := identitysdk.Predicate{Fact: "owner_user_id", Operator: identitysdk.OperatorEqual, Value: "$subject.id"}
@@ -202,5 +202,5 @@ func saasAccountPrincipal(workspace, user string, sharedRead bool) identitysdk.P
 		bundle.FunctionGrants = append(bundle.FunctionGrants, identitysdk.FunctionGrant{Resource: "integration.connection_accounts", Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow})
 		bundle.DataPolicies = append(bundle.DataPolicies, identitysdk.DataPolicy{Key: "integration.connection_accounts." + action, Resource: "integration.connection_accounts", Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow, DataScopes: []identitysdk.DataScope{scope}, Predicate: predicate})
 	}
-	return identitysdk.Principal{Known: true, WorkspaceID: workspace, UserID: user, AccessBundle: bundle}
+	return identitysdk.Principal{Known: true, TenantID: tenant, UserID: user, AccessBundle: bundle}
 }

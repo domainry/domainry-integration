@@ -46,7 +46,7 @@ func TestManagementConnectionTestRecordsSafeTenantScopedHistory(t *testing.T) {
 		t.Fatal("expected failed probe", err)
 	}
 	operations := NewOperationsStore(db, dialect, delivery, nil, newTestDefinitionStore())
-	query := integrationmodel.InvocationQuery{WorkspaceID: "tenant-a", ConnectionKey: "mail", Operation: connectionTestOperation}
+	query := integrationmodel.InvocationQuery{TenantID: "tenant-a", ConnectionKey: "mail", Operation: connectionTestOperation}
 	rows, err := operations.ListInvocations(ctx, query)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("read test history: result count=%d err=%v", len(rows), err)
@@ -66,15 +66,15 @@ func TestManagementConnectionTestRecordsSafeTenantScopedHistory(t *testing.T) {
 	if err != nil || len(latest) != 1 || latest[0].InvocationID != failed.Receipt.MessageID {
 		t.Fatalf("latest test query returned %d rows: %v", len(latest), err)
 	}
-	if ordinary, err := operations.ListInvocations(ctx, integrationmodel.InvocationQuery{WorkspaceID: "tenant-a"}); err != nil || len(ordinary) != 0 {
+	if ordinary, err := operations.ListInvocations(ctx, integrationmodel.InvocationQuery{TenantID: "tenant-a"}); err != nil || len(ordinary) != 0 {
 		t.Fatalf("test receipts contaminated business invocation history: %d, %v", len(ordinary), err)
 	}
-	query.WorkspaceID = "tenant-b"
+	query.TenantID = "tenant-b"
 	if foreign, err := operations.ListInvocations(ctx, query); err != nil || len(foreign) != 0 {
-		t.Fatalf("test receipts crossed workspace boundary: %d, %v", len(foreign), err)
+		t.Fatalf("test receipts crossed tenant boundary: %d, %v", len(foreign), err)
 	}
 	worker := &WorkerStore{database: db, dialect: dialect}
-	if candidates, err := worker.failedInvocationsAcrossWorkspaces(ctx, 10, time.Now()); err != nil || len(candidates) != 0 {
+	if candidates, err := worker.failedInvocationsAcrossTenants(ctx, 10, time.Now()); err != nil || len(candidates) != 0 {
 		t.Fatalf("management probe entered background reconciliation: %d, %v", len(candidates), err)
 	}
 }

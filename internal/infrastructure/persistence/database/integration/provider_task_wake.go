@@ -12,14 +12,14 @@ import (
 	"github.com/domainry/domainry-orm/sqlhost"
 )
 
-func wakeProviderTasks(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, workspaceID, connectionKey string, taskKeys []string, now time.Time) (int64, error) {
-	sequences, err := wakeProviderTasksWithSequences(ctx, database, dialect, subjectLifecycle, workspaceID, connectionKey, taskKeys, now)
+func wakeProviderTasks(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, tenantID, connectionKey string, taskKeys []string, now time.Time) (int64, error) {
+	sequences, err := wakeProviderTasksWithSequences(ctx, database, dialect, subjectLifecycle, tenantID, connectionKey, taskKeys, now)
 	return int64(len(sequences)), err
 }
 
-func wakeProviderTasksWithSequences(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, workspaceID, connectionKey string, taskKeys []string, now time.Time) (map[string]int64, error) {
-	workspaceID, connectionKey = strings.TrimSpace(workspaceID), strings.TrimSpace(connectionKey)
-	if workspaceID == "" || connectionKey == "" {
+func wakeProviderTasksWithSequences(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, tenantID, connectionKey string, taskKeys []string, now time.Time) (map[string]int64, error) {
+	tenantID, connectionKey = strings.TrimSpace(tenantID), strings.TrimSpace(connectionKey)
+	if tenantID == "" || connectionKey == "" {
 		return nil, fmt.Errorf("Integration Provider task wake target is incomplete")
 	}
 	seen := map[string]bool{}
@@ -36,20 +36,20 @@ func wakeProviderTasksWithSequences(ctx context.Context, database sqlhost.DBTX, 
 		return nil, fmt.Errorf("Integration Provider task wake set is invalid")
 	}
 	sort.Strings(keys)
-	if err := guardSubjectWrite(ctx, database, dialect, subjectLifecycle, workspaceID, subjectFenceReference{"connection", "", connectionKey}); err != nil {
+	if err := guardSubjectWrite(ctx, database, dialect, subjectLifecycle, tenantID, subjectFenceReference{"connection", "", connectionKey}); err != nil {
 		return nil, err
 	}
 	nowMillis := now.UTC().UnixMilli()
 	sequences := make(map[string]int64, len(keys))
 	for _, key := range keys {
-		executionID := providerRunExecutionID(workspaceID, providerRunKindState, connectionKey, key)
+		executionID := providerRunExecutionID(tenantID, providerRunKindState, connectionKey, key)
 		traceContext, traceErr := durableProviderTraceContext(ctx, executionID)
 		if traceErr != nil {
 			return nil, traceErr
 		}
 		base := query.And(
-			subjectRowsWriteAllowed(subjectLifecycle, dialect, workspaceID, providerRunTable),
-			query.Equal("workspace_id", workspaceID), query.Equal("connection_key", connectionKey), query.Equal("run_kind", providerRunKindState), query.Equal("run_key", key),
+			subjectRowsWriteAllowed(subjectLifecycle, dialect, tenantID, providerRunTable),
+			query.Equal("tenant_id", tenantID), query.Equal("connection_key", connectionKey), query.Equal("run_kind", providerRunKindState), query.Equal("run_key", key),
 		)
 		processing, args, err := query.NewUpdateBuilder(dialect, providerRunTable).
 			Set("trace_execution_id", executionID).Set("trace_context", traceContext).Set("due_at", nowMillis).SetExpression("wake_sequence", query.Add(query.Column("wake_sequence"), query.Value(1))).Set("updated_at", nowMillis).
@@ -90,7 +90,7 @@ func wakeProviderTasksWithSequences(ctx context.Context, database sqlhost.DBTX, 
 			return nil, fmt.Errorf("Integration Provider task wake changed %d rows", affected)
 		}
 		statement, args, err := query.NewSelectBuilder(dialect, providerRunTable).Columns("wake_sequence").Where(query.And(
-			query.Equal("workspace_id", workspaceID), query.Equal("connection_key", connectionKey), query.Equal("run_kind", providerRunKindState), query.Equal("run_key", key),
+			query.Equal("tenant_id", tenantID), query.Equal("connection_key", connectionKey), query.Equal("run_kind", providerRunKindState), query.Equal("run_key", key),
 		)).Build()
 		if err != nil {
 			return nil, err

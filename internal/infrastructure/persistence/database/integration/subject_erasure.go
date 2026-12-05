@@ -32,8 +32,8 @@ func NewSubjectLifecycleStore(db modulehost.Database, dialect modulehost.Dialect
 
 func (s *SubjectLifecycleStore) BindSubjectLifecyclePersistence(ctx context.Context) error {
 	for table, columns := range map[string][]string{
-		"_subject_requests": {"workspace_id", "id", "request_type", "kind", "resolved_identity"},
-		"_subject_steps":    {"workspace_id", "request_id", "owner", "operation", "payload_json", "completed_at"},
+		"_subject_requests": {"tenant_id", "id", "request_type", "kind", "resolved_identity"},
+		"_subject_steps":    {"tenant_id", "request_id", "owner", "operation", "payload_json", "completed_at"},
 	} {
 		statement, args, err := query.NewSelectBuilder(s.dialect, table).Columns(columns...).Where(query.AlwaysFalse()).Limit(1).Build()
 		if err != nil {
@@ -78,7 +78,7 @@ type subjectStepExecutor interface {
 }
 
 type persistedSubjectStep struct {
-	WorkspaceID string          `json:"workspace_id"`
+	TenantID    string          `json:"tenant_id"`
 	RequestID   string          `json:"request_id"`
 	Owner       string          `json:"owner"`
 	Operation   string          `json:"operation"`
@@ -146,7 +146,7 @@ func normalizeSubjectRequest(r model.SubjectErasureRequest) model.SubjectErasure
 	return r
 }
 func (s *SubjectLifecycleStore) sharedStep(ctx context.Context, db subjectStepQueryer, r model.SubjectErasureRequest, operation string) (json.RawMessage, bool, error) {
-	stmt, args, err := query.NewWorkspaceSelectBuilder(s.dialect, sharedSubjectExecutionStepsTable, r.WorkspaceID).Columns("payload_json").Where(query.And(
+	stmt, args, err := query.NewTenantSelectBuilder(s.dialect, sharedSubjectExecutionStepsTable, r.TenantID).Columns("payload_json").Where(query.And(
 		query.Equal("request_id", r.RequestID),
 		query.Equal("owner", integrationSubjectOwner),
 		query.Equal("operation", operation),
@@ -161,7 +161,7 @@ func (s *SubjectLifecycleStore) sharedStep(ctx context.Context, db subjectStepQu
 		return nil, false, err
 	}
 	var step persistedSubjectStep
-	if json.Unmarshal([]byte(raw), &step) != nil || step.WorkspaceID != r.WorkspaceID || step.RequestID != r.RequestID || step.Owner != integrationSubjectOwner || step.Operation != operation || !json.Valid(step.Payload) {
+	if json.Unmarshal([]byte(raw), &step) != nil || step.TenantID != r.TenantID || step.RequestID != r.RequestID || step.Owner != integrationSubjectOwner || step.Operation != operation || !json.Valid(step.Payload) {
 		return nil, false, fmt.Errorf("Integration shared subject execution step invalid")
 	}
 	return append(json.RawMessage(nil), step.Payload...), true, nil
@@ -180,12 +180,12 @@ func (s *SubjectLifecycleStore) saveSharedStep(ctx context.Context, db subjectSt
 		return nil
 	}
 	completedAt := time.Now().UTC()
-	step := persistedSubjectStep{WorkspaceID: r.WorkspaceID, RequestID: r.RequestID, Owner: integrationSubjectOwner, Operation: operation, Payload: append(json.RawMessage(nil), payload...), CompletedAt: completedAt.UnixMilli()}
+	step := persistedSubjectStep{TenantID: r.TenantID, RequestID: r.RequestID, Owner: integrationSubjectOwner, Operation: operation, Payload: append(json.RawMessage(nil), payload...), CompletedAt: completedAt.UnixMilli()}
 	raw, err := json.Marshal(step)
 	if err != nil {
 		return err
 	}
-	stmt, args, err := query.NewWorkspaceInsertBuilder(s.dialect, sharedSubjectExecutionStepsTable, r.WorkspaceID).
+	stmt, args, err := query.NewTenantInsertBuilder(s.dialect, sharedSubjectExecutionStepsTable, r.TenantID).
 		Columns("request_id", "owner", "operation", "payload_json", "completed_at").
 		Values(r.RequestID, integrationSubjectOwner, operation, string(raw), completedAt.UnixMilli()).Build()
 	if err != nil {
@@ -196,7 +196,7 @@ func (s *SubjectLifecycleStore) saveSharedStep(ctx context.Context, db subjectSt
 }
 
 func (s *SubjectLifecycleStore) requireSharedFence(ctx context.Context, db subjectStepQueryer, r model.SubjectErasureRequest) error {
-	stmt, args, err := sharedSubjectFenceRequests(s.dialect, r.WorkspaceID, r.SubjectID, r.RequestID).Build()
+	stmt, args, err := sharedSubjectFenceRequests(s.dialect, r.TenantID, r.SubjectID, r.RequestID).Build()
 	if err != nil {
 		return err
 	}
@@ -226,7 +226,7 @@ func (s *SubjectLifecycleStore) selectIDs(ctx context.Context, tx *sql.Tx, r mod
 	if sp.status != "" {
 		cols = append(cols, sp.status)
 	}
-	stmt, args, err := query.NewWorkspaceSelectBuilder(s.dialect, sp.table, r.WorkspaceID).Columns(cols...).Where(predicate).OrderBy(query.Ascending("id")).Build()
+	stmt, args, err := query.NewTenantSelectBuilder(s.dialect, sp.table, r.TenantID).Columns(cols...).Where(predicate).OrderBy(query.Ascending("id")).Build()
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +258,7 @@ func (s *SubjectLifecycleStore) selectIDs(ctx context.Context, tx *sql.Tx, r mod
 }
 func (s *SubjectLifecycleStore) collect(ctx context.Context, tx *sql.Tx, r model.SubjectErasureRequest, prepare bool) (subjectPlan, error) {
 	p := subjectPlan{Request: normalizeSubjectRequest(r), ConnectionKeys: []string{}, SecretKeys: []string{}, Rows: []subjectRow{}}
-	stmt, args, err := query.NewWorkspaceSelectBuilder(s.dialect, "_integration_connection_accounts", r.WorkspaceID).Columns("connection_key").Where(query.And(query.Equal("scope", "personal"), query.Equal("owner_user_id", r.SubjectID))).OrderBy(query.Ascending("connection_key")).Build()
+	stmt, args, err := query.NewTenantSelectBuilder(s.dialect, "_integration_connection_accounts", r.TenantID).Columns("connection_key").Where(query.And(query.Equal("scope", "personal"), query.Equal("owner_user_id", r.SubjectID))).OrderBy(query.Ascending("connection_key")).Build()
 	if err != nil {
 		return p, err
 	}
@@ -280,8 +280,8 @@ func (s *SubjectLifecycleStore) collect(ctx context.Context, tx *sql.Tx, r model
 		return p, err
 	}
 	// Inspect typed secret references in all scoped connections. A credential
-	// shared by another account or workspace connection is never deleted.
-	stmt, args, err = query.NewWorkspaceSelectBuilder(s.dialect, "_integration_connections", r.WorkspaceID).Columns("connection_key", "secret_refs_json").Build()
+	// shared by another account or tenant connection is never deleted.
+	stmt, args, err = query.NewTenantSelectBuilder(s.dialect, "_integration_connections", r.TenantID).Columns("connection_key", "secret_refs_json").Build()
 	if err != nil {
 		return p, err
 	}
@@ -317,7 +317,7 @@ func (s *SubjectLifecycleStore) collect(ctx context.Context, tx *sql.Tx, r model
 	if err != nil {
 		return p, err
 	}
-	stmt, args, err = query.NewWorkspaceSelectBuilder(s.dialect, "_integration_secrets", r.WorkspaceID).Columns("secret_key").Where(query.And(query.Equal("credential_type", "secret"), subjectIn("connection_key", p.ConnectionKeys))).Build()
+	stmt, args, err = query.NewTenantSelectBuilder(s.dialect, "_integration_secrets", r.TenantID).Columns("secret_key").Where(query.And(query.Equal("credential_type", "secret"), subjectIn("connection_key", p.ConnectionKeys))).Build()
 	if err != nil {
 		return p, err
 	}
@@ -352,7 +352,7 @@ func (s *SubjectLifecycleStore) collect(ctx context.Context, tx *sql.Tx, r model
 	// Account-write receipts have a documented typed actor. Ordinary operation
 	// evidence uses operation-v1 metadata; no arbitrary payload text matching.
 	actorInvocations := []string{}
-	stmt, args, err = query.NewWorkspaceSelectBuilder(s.dialect, "_integration_invocations", r.WorkspaceID).Columns("invocation_id", "metadata_json").Build()
+	stmt, args, err = query.NewTenantSelectBuilder(s.dialect, "_integration_invocations", r.TenantID).Columns("invocation_id", "metadata_json").Build()
 	if err != nil {
 		return p, err
 	}
@@ -496,7 +496,7 @@ func (s *SubjectLifecycleStore) PrepareSubjectErasure(ctx context.Context, r mod
 			if sp.table != row.Table || sp.status == "" {
 				continue
 			}
-			b := query.NewWorkspaceUpdateBuilder(s.dialect, sp.table, r.WorkspaceID).Set(sp.status, "erasing").Where(query.Equal("id", row.ID))
+			b := query.NewTenantUpdateBuilder(s.dialect, sp.table, r.TenantID).Set(sp.status, "erasing").Where(query.Equal("id", row.ID))
 			if sp.token {
 				b.SetExpression("fencing_token", query.Add(query.Column("fencing_token"), query.Value(1))).Set("lease_owner", "").Set("lease_expires_at", int64(0))
 			}
@@ -526,7 +526,7 @@ func (s *SubjectLifecycleStore) ErasePreparedSubject(ctx context.Context, r mode
 		return nil, fmt.Errorf("Integration erasure plan invalid")
 	}
 	normalized := normalizeSubjectRequest(r)
-	if p.Request.WorkspaceID != r.WorkspaceID || p.Request.SubjectID != r.SubjectID || p.Request.RequestID != r.RequestID {
+	if p.Request.TenantID != r.TenantID || p.Request.SubjectID != r.SubjectID || p.Request.RequestID != r.RequestID {
 		return nil, fmt.Errorf("Integration erasure plan scope mismatch")
 	}
 	expected, _ := json.Marshal(normalized)
@@ -565,9 +565,9 @@ func (s *SubjectLifecycleStore) ErasePreparedSubject(ctx context.Context, r mode
 		var stmt string
 		var args []any
 		if sp.erase {
-			stmt, args, err = query.NewWorkspaceDeleteBuilder(s.dialect, row.Table, r.WorkspaceID).Where(query.Equal("id", row.ID)).Build()
+			stmt, args, err = query.NewTenantDeleteBuilder(s.dialect, row.Table, r.TenantID).Where(query.Equal("id", row.ID)).Build()
 		} else {
-			b := query.NewWorkspaceUpdateBuilder(s.dialect, row.Table, r.WorkspaceID).Set("updated_at", timestampMillis(ownerNow())).Where(query.Equal("id", row.ID))
+			b := query.NewTenantUpdateBuilder(s.dialect, row.Table, r.TenantID).Set("updated_at", timestampMillis(ownerNow())).Where(query.Equal("id", row.ID))
 			keys := []string{}
 			for key := range sp.values {
 				keys = append(keys, key)

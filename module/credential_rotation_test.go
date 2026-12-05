@@ -56,33 +56,33 @@ func TestPublicModuleRetainsRotatedCredentialsAcrossRestart(t *testing.T) {
 			}
 			host, binding := open()
 			management := binding.(integrationsdk.ManagementBinding).Management()
-			if _, err := management.UpsertSecret(t.Context(), "workspace-a", "account-token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-credential"}); err != nil {
+			if _, err := management.UpsertSecret(t.Context(), "tenant-a", "account-token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-credential"}); err != nil {
 				t.Fatal(err)
 			}
 			connection := integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "rotation_probe", Status: "active", SecretRefs: map[string]string{"token": "secret:account-token"}}
-			if _, err := management.UpsertConnection(t.Context(), "workspace-a", "account", "user-a", connection); err != nil {
+			if _, err := management.UpsertConnection(t.Context(), "tenant-a", "account", "user-a", connection); err != nil {
 				t.Fatal(err)
 			}
-			call := func(binding integrationsdk.Binding, id, workspace string) (any, error) {
+			call := func(binding integrationsdk.Binding, id, tenant string) (any, error) {
 				switch entry {
 				case "delivery":
-					return binding.Delivery().Accept(t.Context(), integrationsdk.DeliveryRequest{MessageID: id, DeduplicationKey: id, WorkspaceID: workspace, ConnectorKey: "crm", ConnectionKey: "account", Operation: "lookup", Payload: json.RawMessage(`{}`)})
+					return binding.Delivery().Accept(t.Context(), integrationsdk.DeliveryRequest{MessageID: id, DeduplicationKey: id, TenantID: tenant, ConnectorKey: "crm", ConnectionKey: "account", Operation: "lookup", Payload: json.RawMessage(`{}`)})
 				case "connection-test":
-					return binding.(integrationsdk.ManagementBinding).Management().TestConnection(t.Context(), workspace, "account", integrationsdk.ConnectionTestRequest{})
+					return binding.(integrationsdk.ManagementBinding).Management().TestConnection(t.Context(), tenant, "account", integrationsdk.ConnectionTestRequest{})
 				default:
-					return binding.(integrationsdk.OperationsBinding).Operations().Call(t.Context(), integrationsdk.ProviderCallRequest{RequestID: id, WorkspaceID: workspace, ConnectorKey: "crm", ConnectionKey: "account", Operation: "lookup", Payload: json.RawMessage(`{}`), ActorID: "user-a"})
+					return binding.(integrationsdk.OperationsBinding).Operations().Call(t.Context(), integrationsdk.ProviderCallRequest{RequestID: id, TenantID: tenant, ConnectorKey: "crm", ConnectionKey: "account", Operation: "lookup", Payload: json.RawMessage(`{}`), ActorID: "user-a"})
 				}
 			}
-			result, err := call(binding, "before-restart", "workspace-a")
+			result, err := call(binding, "before-restart", "tenant-a")
 			if !errors.Is(err, followupUnavailable) || host.provider.calls != 1 {
 				t.Fatal("first business failure was lost", err, host.provider.calls)
 			}
 			assertPublicRotationResult(t, result)
 			var encrypted string
-			if err := host.db.QueryRowContext(t.Context(), "SELECT ciphertext FROM _integration_secret_materials WHERE workspace_id=? AND secret_key=?", "workspace-a", "account-token").Scan(&encrypted); err != nil {
+			if err := host.db.QueryRowContext(t.Context(), "SELECT ciphertext FROM _integration_secret_materials WHERE tenant_id=? AND secret_key=?", "tenant-a", "account-token").Scan(&encrypted); err != nil {
 				t.Fatal(err)
 			}
-			plain, err := host.DecryptSecretMaterial(t.Context(), "workspace-a", "account-token", encrypted)
+			plain, err := host.DecryptSecretMaterial(t.Context(), "tenant-a", "account-token", encrypted)
 			if err != nil || plain != "rotated-credential" || strings.Contains(encrypted, "credential") {
 				t.Fatal("completed rotation was not encrypted and stored", err)
 			}
@@ -93,19 +93,19 @@ func TestPublicModuleRetainsRotatedCredentialsAcrossRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			host, binding = open()
-			result, err = call(binding, "after-restart", "workspace-a")
+			result, err = call(binding, "after-restart", "tenant-a")
 			if err != nil || host.provider.calls != 1 || host.provider.rotations != 0 {
 				t.Fatal("restart did not reuse persisted credential", err, host.provider.calls, host.provider.rotations)
 			}
 			assertPublicRotationResult(t, result)
-			if _, err := call(binding, "wrong-workspace", "workspace-b"); err == nil || host.provider.calls != 1 {
-				t.Fatal("another workspace accessed the connection", err)
+			if _, err := call(binding, "wrong-tenant", "tenant-b"); err == nil || host.provider.calls != 1 {
+				t.Fatal("another tenant accessed the connection", err)
 			}
 			management = binding.(integrationsdk.ManagementBinding).Management()
-			if _, err := management.TransitionSecret(t.Context(), "workspace-a", "account-token", "revoke", "user-a"); err != nil {
+			if _, err := management.TransitionSecret(t.Context(), "tenant-a", "account-token", "revoke", "user-a"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := call(binding, "after-revoke", "workspace-a"); err == nil || host.provider.calls != 1 {
+			if _, err := call(binding, "after-revoke", "tenant-a"); err == nil || host.provider.calls != 1 {
 				t.Fatal("revoked credential reached provider", err)
 			}
 			var integrationMigrations, definitionMigrations int
@@ -180,16 +180,16 @@ func (h *rotationHost) Descriptors() []connector.ProviderDescriptor {
 func (*rotationHost) Trigger(context.Context, integrationsdk.TriggerRequest) (integrationsdk.RuntimeExecutionReceipt, error) {
 	return integrationsdk.RuntimeExecutionReceipt{}, errors.New("unexpected runtime trigger")
 }
-func (h *rotationHost) EncryptSecretMaterial(_ context.Context, workspace, key, plain string) (string, error) {
+func (h *rotationHost) EncryptSecretMaterial(_ context.Context, tenant, key, plain string) (string, error) {
 	block, _ := aes.NewCipher(h.key[:])
 	gcm, _ := cipher.NewGCM(block)
 	nonce := make([]byte, gcm.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	return base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(plain), []byte(workspace+"\x00"+key))), nil
+	return base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(plain), []byte(tenant+"\x00"+key))), nil
 }
-func (h *rotationHost) DecryptSecretMaterial(_ context.Context, workspace, key, encrypted string) (string, error) {
+func (h *rotationHost) DecryptSecretMaterial(_ context.Context, tenant, key, encrypted string) (string, error) {
 	raw, err := base64.StdEncoding.DecodeString(encrypted)
 	if err != nil {
 		return "", err
@@ -199,6 +199,6 @@ func (h *rotationHost) DecryptSecretMaterial(_ context.Context, workspace, key, 
 	if len(raw) < gcm.NonceSize() {
 		return "", errors.New("invalid test ciphertext")
 	}
-	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], []byte(workspace+"\x00"+key))
+	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], []byte(tenant+"\x00"+key))
 	return string(plain), err
 }

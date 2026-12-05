@@ -16,7 +16,7 @@ func (s *ManagementStore) AuthorizeConnectionAccountRead(ctx context.Context, su
 	if err := request.Validate(); err != nil {
 		return model.ConnectionAccountReadAccess{}, err
 	}
-	a, err := s.GetConnectionAccount(ctx, sdk.ConnectionAccountSubject{WorkspaceID: subject.WorkspaceID, UserID: subject.UserID, Access: sdk.ConnectionAccountAccess{Personal: subject.Access.Personal, Workspace: subject.Access.Workspace}}, key)
+	a, err := s.GetConnectionAccount(ctx, sdk.ConnectionAccountSubject{TenantID: subject.TenantID, UserID: subject.UserID, Access: sdk.ConnectionAccountAccess{Personal: subject.Access.Personal, Tenant: subject.Access.Tenant}}, key)
 	if err != nil {
 		return model.ConnectionAccountReadAccess{}, err
 	}
@@ -35,5 +35,5 @@ func (s *ManagementStore) AuthorizeConnectionAccountRead(ctx context.Context, su
 	if !declared || integrationservice.OAuthScopeState(a.Readiness.GrantedScopes, len(a.Readiness.GrantedScopes) > 0, alternatives) != "ready" {
 		return model.ConnectionAccountReadAccess{}, fmt.Errorf("Integration account read scope is not granted")
 	}
-	return model.ConnectionAccountReadAccess{Source: model.ConnectionAccountReadSource{WorkspaceID: a.WorkspaceID, ConnectionKey: a.Key, ConnectorKey: a.ConnectorKey, ProviderKey: a.ProviderKey, AccountUpdatedAt: a.UpdatedAt, Operation: op.Key, ContractSHA256: op.ContractSHA256}, ScopeAlternatives: alternatives}, nil
+	return model.ConnectionAccountReadAccess{Source: model.ConnectionAccountReadSource{TenantID: a.TenantID, ConnectionKey: a.Key, ConnectorKey: a.ConnectorKey, ProviderKey: a.ProviderKey, AccountUpdatedAt: a.UpdatedAt, Operation: op.Key, ContractSHA256: op.ContractSHA256}, ScopeAlternatives: alternatives}, nil
 }

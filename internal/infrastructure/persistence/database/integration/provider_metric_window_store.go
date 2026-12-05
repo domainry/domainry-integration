@@ -98,7 +98,7 @@ func recordProviderMetricValue(ctx context.Context, database sqlhost.DBTX, diale
 	hash := sha256.Sum256([]byte(eventID))
 	shard := int64(hash[0] % providerMetricShards)
 	insert, args, err := query.NewInsertBuilder(dialect, providerMetricWindowTable).
-		Columns("workspace_id", "metric_key", "shard", "window_started_at", "event_count", "updated_at").
+		Columns("tenant_id", "metric_key", "shard", "window_started_at", "event_count", "updated_at").
 		Values("_platform", metricKey, shard, window, int64(0), now.UTC().UnixMilli()).
 		OnConflictDoNothing("metric_key", "window_started_at", "shard").Build()
 	if err != nil {

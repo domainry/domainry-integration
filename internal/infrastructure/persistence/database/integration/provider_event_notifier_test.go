@@ -63,7 +63,7 @@ func TestProviderEventNotifiesAfterCommitWithoutWaitingForSlowBatchPeer(t *testi
 	delivery := NewDeliveryStore(db, dialect, deliveryTestProviders{provider: provider}, emptyDeliveryTestSecrets{})
 	management := NewManagementStore(db, dialect, nil, delivery)
 	for _, key := range []string{"fast", "slow"} {
-		if _, err := management.UpsertConnection(t.Context(), "workspace-a", key, "admin", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "commit_hint", Status: "active"}); err != nil {
+		if _, err := management.UpsertConnection(t.Context(), "tenant-a", key, "admin", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "commit_hint", Status: "active"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -107,7 +107,7 @@ func TestProviderEventRollbackDoesNotNotifyOrPersistEvent(t *testing.T) {
 	provider := &commitHintProvider{failCommit: true}
 	delivery := NewDeliveryStore(db, dialect, deliveryTestProviders{provider: provider}, emptyDeliveryTestSecrets{})
 	management := NewManagementStore(db, dialect, nil, delivery)
-	if _, err := management.UpsertConnection(t.Context(), "workspace-a", "fast", "admin", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "commit_hint", Status: "active"}); err != nil {
+	if _, err := management.UpsertConnection(t.Context(), "tenant-a", "fast", "admin", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "commit_hint", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	worker := NewWorkerStore(db, dialect, delivery, nil, "commit-hint-worker")
@@ -129,7 +129,7 @@ func TestConcurrentProviderBatchesKeepExistingConnectionLeases(t *testing.T) {
 	delivery := NewDeliveryStore(db, dialect, deliveryTestProviders{provider: provider}, emptyDeliveryTestSecrets{})
 	management := NewManagementStore(db, dialect, nil, delivery)
 	for _, key := range []string{"one", "two"} {
-		if _, err := management.UpsertConnection(t.Context(), "workspace-a", key, "admin", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "capacity_parallel", Status: "active"}); err != nil {
+		if _, err := management.UpsertConnection(t.Context(), "tenant-a", key, "admin", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "capacity_parallel", Status: "active"}); err != nil {
 			t.Fatal(err)
 		}
 	}

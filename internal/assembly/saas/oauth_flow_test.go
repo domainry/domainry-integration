@@ -41,16 +41,16 @@ func (h oauthFlowHost) SecretCipher() modulehost.SecretMaterialCipher { return o
 
 type oauthFlowCipher struct{}
 
-func (oauthFlowCipher) EncryptSecretMaterial(_ context.Context, workspace, key, plain string) (string, error) {
+func (oauthFlowCipher) EncryptSecretMaterial(_ context.Context, tenant, key, plain string) (string, error) {
 	block, _ := aes.NewCipher([]byte(strings.Repeat("k", 32)))
 	aead, _ := cipher.NewGCM(block)
 	nonce := make([]byte, aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	return base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(plain), []byte(workspace+"\x00"+key))), nil
+	return base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(plain), []byte(tenant+"\x00"+key))), nil
 }
-func (oauthFlowCipher) DecryptSecretMaterial(_ context.Context, workspace, key, value string) (string, error) {
+func (oauthFlowCipher) DecryptSecretMaterial(_ context.Context, tenant, key, value string) (string, error) {
 	raw, err := base64.StdEncoding.DecodeString(value)
 	if err != nil {
 		return "", err
@@ -60,7 +60,7 @@ func (oauthFlowCipher) DecryptSecretMaterial(_ context.Context, workspace, key, 
 	if len(raw) < aead.NonceSize() {
 		return "", errors.New("invalid ciphertext")
 	}
-	plain, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], []byte(workspace+"\x00"+key))
+	plain, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], []byte(tenant+"\x00"+key))
 	return string(plain), err
 }
 
@@ -195,7 +195,7 @@ func TestOAuthModuleAndSaaSHTTPUseGoogleProviderAndDurableOneTimeSessions(t *tes
 				adapter := binding.(modulehttp.Provider).HTTPAdapters()[0]
 				product = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					user := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-					principal := saasAccountPrincipal("workspace-a", user, false)
+					principal := saasAccountPrincipal("tenant-a", user, false)
 					for resource, actions := range map[string][]string{"integration.oauth_authorizations": {"options", "start", "get", "complete"}, "integration.oauth_applications": {"list", "upsert"}} {
 						if resource == "integration.oauth_applications" && user != "admin" {
 							continue
@@ -263,7 +263,7 @@ func TestOAuthModuleAndSaaSHTTPUseGoogleProviderAndDurableOneTimeSessions(t *tes
 			}
 			start := func(code string) (integrationsdk.OAuthAuthorizationSession, integrationsdk.OAuthAuthorizationCallback) {
 				t.Helper()
-				raw := request("user-a", "POST", "/integration/oauth-authorizations?user_id=user-b&allow_workspace=true", integrationsdk.OAuthAuthorizationInput{ApplicationKey: "google", Name: "My calendar", Scope: integrationsdk.ConnectionAccountScopePersonal, Scopes: appInput.Scopes}, 200)
+				raw := request("user-a", "POST", "/integration/oauth-authorizations?user_id=user-b&allow_tenant=true", integrationsdk.OAuthAuthorizationInput{ApplicationKey: "google", Name: "My calendar", Scope: integrationsdk.ConnectionAccountScopePersonal, Scopes: appInput.Scopes}, 200)
 				var session integrationsdk.OAuthAuthorizationSession
 				if err := json.Unmarshal(raw, &session); err != nil {
 					t.Fatal(err)

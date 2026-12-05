@@ -13,7 +13,7 @@ func (s *ManagementStore) AuthorizeConnectionAccountWrite(ctx context.Context, s
 	if err := op.Validate(); err != nil {
 		return model.ConnectionAccountWriteAccess{}, err
 	}
-	a, err := s.GetConnectionAccount(ctx, sdk.ConnectionAccountSubject{WorkspaceID: subject.WorkspaceID, UserID: subject.UserID, Access: sdk.ConnectionAccountAccess{Personal: subject.Access.Personal, Workspace: subject.Access.Workspace}}, key)
+	a, err := s.GetConnectionAccount(ctx, sdk.ConnectionAccountSubject{TenantID: subject.TenantID, UserID: subject.UserID, Access: sdk.ConnectionAccountAccess{Personal: subject.Access.Personal, Tenant: subject.Access.Tenant}}, key)
 	if err != nil {
 		return model.ConnectionAccountWriteAccess{}, err
 	}
@@ -32,5 +32,5 @@ func (s *ManagementStore) AuthorizeConnectionAccountWrite(ctx context.Context, s
 	if !declared || service.OAuthScopeState(a.Readiness.GrantedScopes, len(a.Readiness.GrantedScopes) > 0, alternatives) != "ready" {
 		return model.ConnectionAccountWriteAccess{}, fmt.Errorf("Integration account write scope is not granted")
 	}
-	return model.ConnectionAccountWriteAccess{Source: model.ConnectionAccountWriteSource{WorkspaceID: a.WorkspaceID, ConnectionKey: a.Key, ConnectorKey: a.ConnectorKey, ProviderKey: a.ProviderKey, AccountUpdatedAt: a.UpdatedAt, Operation: op.Operation, ContractSHA256: op.ContractSHA256}, ScopeAlternatives: alternatives}, nil
+	return model.ConnectionAccountWriteAccess{Source: model.ConnectionAccountWriteSource{TenantID: a.TenantID, ConnectionKey: a.Key, ConnectorKey: a.ConnectorKey, ProviderKey: a.ProviderKey, AccountUpdatedAt: a.UpdatedAt, Operation: op.Operation, ContractSHA256: op.ContractSHA256}, ScopeAlternatives: alternatives}, nil
 }

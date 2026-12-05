@@ -22,8 +22,8 @@ const (
 	providerStreamTraceOperation = "integration.provider.stream"
 )
 
-func providerRunExecutionID(workspaceID, runKind, connectionKey, runKey string) string {
-	return ownerID("integrationrun_", workspaceID, strings.TrimSpace(runKind)+"\x00"+strings.TrimSpace(connectionKey)+"\x00"+strings.TrimSpace(runKey))
+func providerRunExecutionID(tenantID, runKind, connectionKey, runKey string) string {
+	return ownerID("integrationrun_", tenantID, strings.TrimSpace(runKind)+"\x00"+strings.TrimSpace(connectionKey)+"\x00"+strings.TrimSpace(runKey))
 }
 
 func durableProviderTraceContext(ctx context.Context, executionID string) (string, error) {

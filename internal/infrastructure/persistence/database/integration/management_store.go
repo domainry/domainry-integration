@@ -36,7 +36,7 @@ type ManagementStore struct {
 }
 
 type providerStreamChangeNotifier interface {
-	NotifyProviderStreamChange(workspaceID, connectionKey string)
+	NotifyProviderStreamChange(tenantID, connectionKey string)
 }
 
 // ProviderQuotaObserver supplies installation-owned official provider quota
@@ -57,12 +57,12 @@ func (s *ManagementStore) ConfigureProviderStreamChangeNotifier(notifier provide
 	s.providerStreams = notifier
 }
 
-func (s *ManagementStore) notifyProviderStreamChanges(workspaceID string, connectionKeys ...string) {
+func (s *ManagementStore) notifyProviderStreamChanges(tenantID string, connectionKeys ...string) {
 	if s.providerStreams == nil {
 		return
 	}
 	for _, connectionKey := range connectionKeys {
-		s.providerStreams.NotifyProviderStreamChange(strings.TrimSpace(workspaceID), strings.TrimSpace(connectionKey))
+		s.providerStreams.NotifyProviderStreamChange(strings.TrimSpace(tenantID), strings.TrimSpace(connectionKey))
 	}
 }
 
@@ -83,8 +83,8 @@ func (s *ManagementStore) withTransaction(ctx context.Context, operation func(*M
 	return tx.Commit()
 }
 
-func (s *ManagementStore) requireScopedCandidate(ctx context.Context, table, keyColumn, workspaceID, key string) error {
-	where, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "", "", query.Equal(keyColumn, strings.TrimSpace(key)))
+func (s *ManagementStore) requireScopedCandidate(ctx context.Context, table, keyColumn, tenantID, key string) error {
+	where, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "", "", query.Equal(keyColumn, strings.TrimSpace(key)))
 	if err != nil {
 		return err
 	}
@@ -111,8 +111,8 @@ func ownerRevisionAfter(previous string) string {
 	return timestampString(now)
 }
 
-func ownerID(prefix, workspaceID, key string) string {
-	digest := sha256.Sum256([]byte(strings.TrimSpace(workspaceID) + "\x00" + strings.TrimSpace(key)))
+func ownerID(prefix, tenantID, key string) string {
+	digest := sha256.Sum256([]byte(strings.TrimSpace(tenantID) + "\x00" + strings.TrimSpace(key)))
 	return prefix + hex.EncodeToString(digest[:16])
 }
 
@@ -135,17 +135,17 @@ func requiredOwnerValue(label, value string) (string, error) {
 	return value, nil
 }
 
-func (s *ManagementStore) ListConnections(ctx context.Context, workspaceID string) ([]integrationsdk.Connection, error) {
-	workspaceID, err := requiredOwnerValue("workspace ID", workspaceID)
+func (s *ManagementStore) ListConnections(ctx context.Context, tenantID string) ([]integrationsdk.Connection, error) {
+	tenantID, err := requiredOwnerValue("tenant ID", tenantID)
 	if err != nil {
 		return nil, err
 	}
-	where, err := scopedWhere(ctx, workspaceID, "", "")
+	where, err := scopedWhere(ctx, tenantID, "", "")
 	if err != nil {
 		return nil, err
 	}
 	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").
-		Columns("connection_key", "workspace_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
+		Columns("connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
 		Where(where).OrderBy(query.Ascending("connection_key")).Build()
 	if err != nil {
 		return nil, err
@@ -173,7 +173,7 @@ func scanConnection(row rowScanner) (integrationsdk.Connection, error) {
 	var name, createdBy sql.NullString
 	var configJSON, refsJSON string
 	var createdAt, updatedAt int64
-	if err := row.Scan(&value.Key, &value.WorkspaceID, &value.ConnectorKey, &value.ProviderKey, &name, &value.Status, &configJSON, &refsJSON, &createdBy, &createdAt, &updatedAt); err != nil {
+	if err := row.Scan(&value.Key, &value.TenantID, &value.ConnectorKey, &value.ProviderKey, &name, &value.Status, &configJSON, &refsJSON, &createdBy, &createdAt, &updatedAt); err != nil {
 		return value, err
 	}
 	value.Name, value.CreatedBy, value.CreatedAt, value.UpdatedAt = name.String, createdBy.String, timestampString(createdAt), timestampString(updatedAt)
@@ -186,8 +186,8 @@ func scanConnection(row rowScanner) (integrationsdk.Connection, error) {
 	return value, nil
 }
 
-func (s *ManagementStore) GetConnection(ctx context.Context, workspaceID, key string) (integrationsdk.Connection, error) {
-	workspaceID, err := requiredOwnerValue("workspace ID", workspaceID)
+func (s *ManagementStore) GetConnection(ctx context.Context, tenantID, key string) (integrationsdk.Connection, error) {
+	tenantID, err := requiredOwnerValue("tenant ID", tenantID)
 	if err != nil {
 		return integrationsdk.Connection{}, err
 	}
@@ -195,12 +195,12 @@ func (s *ManagementStore) GetConnection(ctx context.Context, workspaceID, key st
 	if err != nil {
 		return integrationsdk.Connection{}, err
 	}
-	where, err := scopedWhere(ctx, workspaceID, "", "", query.Equal("connection_key", key))
+	where, err := scopedWhere(ctx, tenantID, "", "", query.Equal("connection_key", key))
 	if err != nil {
 		return integrationsdk.Connection{}, err
 	}
 	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").
-		Columns("connection_key", "workspace_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
+		Columns("connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
 		Where(where).Limit(1).Build()
 	if err != nil {
 		return integrationsdk.Connection{}, err
@@ -212,26 +212,26 @@ func (s *ManagementStore) GetConnection(ctx context.Context, workspaceID, key st
 	return value, err
 }
 
-func (s *ManagementStore) UpsertConnection(ctx context.Context, workspaceID, key, actorID string, input integrationsdk.ConnectionInput) (integrationsdk.Connection, error) {
-	if err := requireAllDataScope(ctx, strings.TrimSpace(workspaceID)); err != nil {
+func (s *ManagementStore) UpsertConnection(ctx context.Context, tenantID, key, actorID string, input integrationsdk.ConnectionInput) (integrationsdk.Connection, error) {
+	if err := requireAllDataScope(ctx, strings.TrimSpace(tenantID)); err != nil {
 		return integrationsdk.Connection{}, err
 	}
 	if s.transactions != nil {
 		var value integrationsdk.Connection
 		err := s.withTransaction(ctx, func(store *ManagementStore) error {
 			var operationErr error
-			value, operationErr = store.UpsertConnection(ctx, workspaceID, key, actorID, input)
+			value, operationErr = store.UpsertConnection(ctx, tenantID, key, actorID, input)
 			return operationErr
 		})
 		if err == nil {
-			s.notifyProviderStreamChanges(workspaceID, key)
+			s.notifyProviderStreamChanges(tenantID, key)
 		}
 		return value, err
 	}
-	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, workspaceID, subjectFenceReference{"connection", "", key}, subjectFenceReference{"subject", "", actorID}); err != nil {
+	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, tenantID, subjectFenceReference{"connection", "", key}, subjectFenceReference{"subject", "", actorID}); err != nil {
 		return integrationsdk.Connection{}, err
 	}
-	workspaceID, err := requiredOwnerValue("workspace ID", workspaceID)
+	tenantID, err := requiredOwnerValue("tenant ID", tenantID)
 	if err != nil {
 		return integrationsdk.Connection{}, err
 	}
@@ -261,7 +261,7 @@ func (s *ManagementStore) UpsertConnection(ctx context.Context, workspaceID, key
 		return integrationsdk.Connection{}, fmt.Errorf("Integration provider %s/%s is unavailable", input.ConnectorKey, input.ProviderKey)
 	}
 	normalized, err := normalizeProviderConnection(provider, connector.Connection{
-		Key: key, WorkspaceID: workspaceID, ConnectorKey: input.ConnectorKey, ProviderKey: input.ProviderKey,
+		Key: key, TenantID: tenantID, ConnectorKey: input.ConnectorKey, ProviderKey: input.ProviderKey,
 		Name: input.Name, Status: input.Status, Config: input.Config, SecretRefs: input.SecretRefs,
 	}, input.Status == "active" || input.Status == "inactive")
 	if err != nil {
@@ -277,7 +277,7 @@ func (s *ManagementStore) UpsertConnection(ctx context.Context, workspaceID, key
 		return integrationsdk.Connection{}, fmt.Errorf("encode Integration connection secret references: %w", err)
 	}
 	now := ownerNow()
-	where, err := scopedWhere(ctx, workspaceID, "", "", query.Equal("connection_key", key))
+	where, err := scopedWhere(ctx, tenantID, "", "", query.Equal("connection_key", key))
 	if err != nil {
 		return integrationsdk.Connection{}, err
 	}
@@ -293,8 +293,8 @@ func (s *ManagementStore) UpsertConnection(ctx context.Context, workspaceID, key
 	if lookupErr == sql.ErrNoRows {
 		actorID, _ = scopeOwner(ctx, actorID)
 		statement, args, buildErr := query.NewInsertBuilder(s.dialect, "_integration_connections").Columns(
-			"connection_key", "workspace_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at",
-		).Values(key, workspaceID, input.ConnectorKey, input.ProviderKey, input.Name, input.Status, configJSON, refsJSON, actorID, timestampMillis(now), timestampMillis(now)).Build()
+			"connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at",
+		).Values(key, tenantID, input.ConnectorKey, input.ProviderKey, input.Name, input.Status, configJSON, refsJSON, actorID, timestampMillis(now), timestampMillis(now)).Build()
 		if buildErr != nil {
 			return integrationsdk.Connection{}, buildErr
 		}
@@ -305,7 +305,7 @@ func (s *ManagementStore) UpsertConnection(ctx context.Context, workspaceID, key
 		statement, args, buildErr := query.NewUpdateBuilder(s.dialect, "_integration_connections").
 			Set("connector_key", input.ConnectorKey).Set("provider_key", input.ProviderKey).Set("name", input.Name).
 			Set("status", input.Status).Set("config_json", configJSON).Set("secret_refs_json", refsJSON).Set("updated_at", timestampMillis(now)).
-			Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, workspaceID, "_integration_connections", ownerID("connection_", workspaceID, key)), where)).Build()
+			Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, tenantID, "_integration_connections", ownerID("connection_", tenantID, key)), where)).Build()
 		if buildErr != nil {
 			return integrationsdk.Connection{}, buildErr
 		}
@@ -313,12 +313,12 @@ func (s *ManagementStore) UpsertConnection(ctx context.Context, workspaceID, key
 			return integrationsdk.Connection{}, fmt.Errorf("update Integration connection: %w", err)
 		}
 	}
-	connection := integrationsdk.Connection{Key: key, WorkspaceID: workspaceID, ConnectorKey: input.ConnectorKey, ProviderKey: input.ProviderKey, Name: input.Name, Status: input.Status, Config: input.Config, SecretRefs: input.SecretRefs}
+	connection := integrationsdk.Connection{Key: key, TenantID: tenantID, ConnectorKey: input.ConnectorKey, ProviderKey: input.ProviderKey, Name: input.Name, Status: input.Status, Config: input.Config, SecretRefs: input.SecretRefs}
 	if err = s.syncConnectionAccountSecrets(ctx, connection); err != nil {
 		return integrationsdk.Connection{}, err
 	}
 	if err = materializeProviderTasks(ctx, s.database, s.dialect, s.delivery.providers, s.subjectLifecycle, connector.Connection{
-		Key: connection.Key, WorkspaceID: connection.WorkspaceID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey,
+		Key: connection.Key, TenantID: connection.TenantID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey,
 		Name: connection.Name, Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs,
 	}, time.UnixMilli(timestampMillis(now))); err != nil {
 		return integrationsdk.Connection{}, err
@@ -326,37 +326,37 @@ func (s *ManagementStore) UpsertConnection(ctx context.Context, workspaceID, key
 	if err = s.syncProviderAccountRouteStatus(ctx, connection); err != nil {
 		return integrationsdk.Connection{}, err
 	}
-	return s.GetConnection(ctx, workspaceID, key)
+	return s.GetConnection(ctx, tenantID, key)
 }
 
-func (s *ManagementStore) DeleteConnection(ctx context.Context, workspaceID, key string) error {
-	if err := requireAllDataScope(ctx, strings.TrimSpace(workspaceID)); err != nil {
+func (s *ManagementStore) DeleteConnection(ctx context.Context, tenantID, key string) error {
+	if err := requireAllDataScope(ctx, strings.TrimSpace(tenantID)); err != nil {
 		return err
 	}
 	if s.transactions != nil {
-		err := s.withTransaction(ctx, func(store *ManagementStore) error { return store.DeleteConnection(ctx, workspaceID, key) })
+		err := s.withTransaction(ctx, func(store *ManagementStore) error { return store.DeleteConnection(ctx, tenantID, key) })
 		if err == nil {
-			s.notifyProviderStreamChanges(workspaceID, key)
+			s.notifyProviderStreamChanges(tenantID, key)
 		}
 		return err
 	}
-	if err := s.requireScopedCandidate(ctx, "_integration_connections", "connection_key", workspaceID, key); err != nil {
+	if err := s.requireScopedCandidate(ctx, "_integration_connections", "connection_key", tenantID, key); err != nil {
 		return err
 	}
-	if err := cancelProviderTasksForConnection(ctx, s.database, s.dialect, s.subjectLifecycle, strings.TrimSpace(workspaceID), strings.TrimSpace(key), time.Now().UTC()); err != nil {
+	if err := cancelProviderTasksForConnection(ctx, s.database, s.dialect, s.subjectLifecycle, strings.TrimSpace(tenantID), strings.TrimSpace(key), time.Now().UTC()); err != nil {
 		return err
 	}
-	if err := s.deleteProviderAccountRoutes(ctx, workspaceID, key); err != nil {
+	if err := s.deleteProviderAccountRoutes(ctx, tenantID, key); err != nil {
 		return err
 	}
-	if err := deleteProviderWakeReceipts(ctx, s.database, s.dialect, strings.TrimSpace(workspaceID), strings.TrimSpace(key)); err != nil {
+	if err := deleteProviderWakeReceipts(ctx, s.database, s.dialect, strings.TrimSpace(tenantID), strings.TrimSpace(key)); err != nil {
 		return err
 	}
-	where, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "", "", query.Equal("connection_key", strings.TrimSpace(key)))
+	where, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "", "", query.Equal("connection_key", strings.TrimSpace(key)))
 	if err != nil {
 		return err
 	}
-	accountWhere := query.And(query.Equal("workspace_id", strings.TrimSpace(workspaceID)), query.Equal("connection_key", strings.TrimSpace(key)))
+	accountWhere := query.And(query.Equal("tenant_id", strings.TrimSpace(tenantID)), query.Equal("connection_key", strings.TrimSpace(key)))
 	release, releaseArgs, buildErr := query.NewUpdateBuilder(s.dialect, "_integration_secrets").Set("connection_key", "").Where(accountWhere).Build()
 	if buildErr != nil {
 		return buildErr
@@ -385,19 +385,19 @@ func (s *ManagementStore) DeleteConnection(ctx context.Context, workspaceID, key
 	return nil
 }
 
-func (s *ManagementStore) SetConnectionStatus(ctx context.Context, workspaceID, key, status, _ string) (integrationsdk.Connection, error) {
-	if err := requireAllDataScope(ctx, strings.TrimSpace(workspaceID)); err != nil {
+func (s *ManagementStore) SetConnectionStatus(ctx context.Context, tenantID, key, status, _ string) (integrationsdk.Connection, error) {
+	if err := requireAllDataScope(ctx, strings.TrimSpace(tenantID)); err != nil {
 		return integrationsdk.Connection{}, err
 	}
 	if s.transactions != nil {
 		var value integrationsdk.Connection
 		err := s.withTransaction(ctx, func(store *ManagementStore) error {
 			var operationErr error
-			value, operationErr = store.SetConnectionStatus(ctx, workspaceID, key, status, "")
+			value, operationErr = store.SetConnectionStatus(ctx, tenantID, key, status, "")
 			return operationErr
 		})
 		if err == nil {
-			s.notifyProviderStreamChanges(workspaceID, key)
+			s.notifyProviderStreamChanges(tenantID, key)
 		}
 		return value, err
 	}
@@ -409,7 +409,7 @@ func (s *ManagementStore) SetConnectionStatus(ctx context.Context, workspaceID, 
 		return integrationsdk.Connection{}, fmt.Errorf("Integration connection %q has invalid status %q", key, status)
 	}
 	if status == "active" || status == "inactive" {
-		connection, readErr := s.GetConnection(ctx, workspaceID, key)
+		connection, readErr := s.GetConnection(ctx, tenantID, key)
 		if readErr != nil {
 			return integrationsdk.Connection{}, readErr
 		}
@@ -418,18 +418,18 @@ func (s *ManagementStore) SetConnectionStatus(ctx context.Context, workspaceID, 
 			return integrationsdk.Connection{}, fmt.Errorf("Integration provider %s/%s is unavailable", connection.ConnectorKey, connection.ProviderKey)
 		}
 		if _, validateErr := normalizeProviderConnection(provider, connector.Connection{
-			Key: connection.Key, WorkspaceID: connection.WorkspaceID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey,
+			Key: connection.Key, TenantID: connection.TenantID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey,
 			Name: connection.Name, Status: status, Config: connection.Config, SecretRefs: connection.SecretRefs,
 		}, true); validateErr != nil {
 			return integrationsdk.Connection{}, validateErr
 		}
 	}
-	where, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "", "", query.Equal("connection_key", strings.TrimSpace(key)))
+	where, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "", "", query.Equal("connection_key", strings.TrimSpace(key)))
 	if err != nil {
 		return integrationsdk.Connection{}, err
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_connections").Set("status", status).Set("updated_at", now.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, strings.TrimSpace(workspaceID), "_integration_connections", ownerID("connection_", workspaceID, key)), where)).Build()
+	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_connections").Set("status", status).Set("updated_at", now.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, strings.TrimSpace(tenantID), "_integration_connections", ownerID("connection_", tenantID, key)), where)).Build()
 	if err != nil {
 		return integrationsdk.Connection{}, err
 	}
@@ -440,12 +440,12 @@ func (s *ManagementStore) SetConnectionStatus(ctx context.Context, workspaceID, 
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return integrationsdk.Connection{}, fmt.Errorf("Integration connection %q was not found", key)
 	}
-	connection, err := s.GetConnection(ctx, workspaceID, key)
+	connection, err := s.GetConnection(ctx, tenantID, key)
 	if err != nil {
 		return integrationsdk.Connection{}, err
 	}
 	if err = materializeProviderTasks(ctx, s.database, s.dialect, s.delivery.providers, s.subjectLifecycle, connector.Connection{
-		Key: connection.Key, WorkspaceID: connection.WorkspaceID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey,
+		Key: connection.Key, TenantID: connection.TenantID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey,
 		Name: connection.Name, Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs,
 	}, now); err != nil {
 		return integrationsdk.Connection{}, err
@@ -456,8 +456,8 @@ func (s *ManagementStore) SetConnectionStatus(ctx context.Context, workspaceID, 
 	return connection, nil
 }
 
-func (s *ManagementStore) TestConnection(ctx context.Context, workspaceID, key string, request integrationsdk.ConnectionTestRequest) (integrationsdk.ConnectionTestResult, error) {
-	connection, err := s.GetConnection(ctx, workspaceID, key)
+func (s *ManagementStore) TestConnection(ctx context.Context, tenantID, key string, request integrationsdk.ConnectionTestRequest) (integrationsdk.ConnectionTestResult, error) {
+	connection, err := s.GetConnection(ctx, tenantID, key)
 	if err != nil {
 		return integrationsdk.ConnectionTestResult{}, err
 	}
@@ -468,7 +468,7 @@ func (s *ManagementStore) TestConnection(ctx context.Context, workspaceID, key s
 	started := time.Now().UTC()
 	result, probeErr := s.runConnectionTest(ctx, connection, receiptID)
 	scope, _ := integrationmodel.AccessScopeFromContext(ctx)
-	// Personal account probes are not part of workspace management history.
+	// Personal account probes are not part of tenant management history.
 	if scope.PermissionKey == integrationsdk.ActionIntegrationConnectionAccountsTest {
 		return result, probeErr
 	}
@@ -482,7 +482,7 @@ func (s *ManagementStore) TestConnection(ctx context.Context, workspaceID, key s
 }
 
 func (s *ManagementStore) runConnectionTest(ctx context.Context, connection integrationsdk.Connection, receiptID string) (integrationsdk.ConnectionTestResult, error) {
-	workspaceID := connection.WorkspaceID
+	tenantID := connection.TenantID
 	if s.delivery == nil {
 		return integrationsdk.ConnectionTestResult{}, fmt.Errorf("Integration delivery is unavailable")
 	}
@@ -495,21 +495,21 @@ func (s *ManagementStore) runConnectionTest(ctx context.Context, connection inte
 		return integrationsdk.ConnectionTestResult{}, fmt.Errorf("Integration provider %s/%s does not support connection testing", connection.ConnectorKey, connection.ProviderKey)
 	}
 	providerConnection, err := normalizeProviderConnection(provider, connector.Connection{
-		Key: connection.Key, WorkspaceID: connection.WorkspaceID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey,
+		Key: connection.Key, TenantID: connection.TenantID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey,
 		Name: connection.Name, Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs,
 	}, true)
 	if err != nil {
 		return integrationsdk.ConnectionTestResult{}, err
 	}
-	resolvedSecrets, err := s.delivery.resolveProviderSecrets(ctx, workspaceID, connection.SecretRefs)
+	resolvedSecrets, err := s.delivery.resolveProviderSecrets(ctx, tenantID, connection.SecretRefs)
 	if err != nil {
 		return integrationsdk.ConnectionTestResult{Connection: connection, Operation: connectionTestOperation}, err
 	}
 	result, err := tester.TestConnection(ctx, connector.TestConnectionRequest{
 		ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Connection: providerConnection,
-		Secrets: resolvedSecrets.Values, Principal: connector.Principal{WorkspaceID: workspaceID, IsAuthenticated: true},
+		Secrets: resolvedSecrets.Values, Principal: connector.Principal{TenantID: tenantID, IsAuthenticated: true},
 	})
-	err = s.delivery.persistProviderSecretUpdates(ctx, workspaceID, connection.SecretRefs, resolvedSecrets.Versions, result.SecretUpdates, err)
+	err = s.delivery.persistProviderSecretUpdates(ctx, tenantID, connection.SecretRefs, resolvedSecrets.Versions, result.SecretUpdates, err)
 	if err == nil && result.Connected {
 		err = s.replaceProviderAccountRoutes(ctx, connection, result.Details)
 	}

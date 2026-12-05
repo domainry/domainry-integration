@@ -29,7 +29,7 @@ type providerRunTraceDetailRow struct {
 }
 
 // IntegrationTraceDetail resolves an opaque provider-run selector inside the
-// authenticated workspace. Provider state/payload, connection identity,
+// authenticated tenant. Provider state/payload, connection identity,
 // credentials, leases, fencing and the durable Trace context never leave the
 // Integration owner boundary.
 func (s *ManagementStore) IntegrationTraceDetail(ctx context.Context, request monitoringcontract.TraceDetailRequest, principal monitoringcontract.TraceDetailPrincipal) (monitoringcontract.TraceDetail, error) {
@@ -48,7 +48,7 @@ func (s *ManagementStore) IntegrationTraceDetail(ctx context.Context, request mo
 	}
 	statement, args, err := query.NewSelectBuilder(s.dialect, providerRunTable).
 		Columns("run_kind", "connector_key", "provider_key", "task_key", "operation_key", "contract_sha256", "progress_json", "status", "last_error_code", "attempt_count", "trace_attempt", "due_at", "last_success_at", "created_at", "updated_at").
-		Where(query.And(query.Equal("workspace_id", principal.WorkspaceID), query.Equal("trace_execution_id", request.OwnerExecutionID))).Limit(1).Build()
+		Where(query.And(query.Equal("tenant_id", principal.TenantID), query.Equal("trace_execution_id", request.OwnerExecutionID))).Limit(1).Build()
 	if err != nil {
 		return monitoringcontract.TraceDetail{}, integrationTraceDetailError(monitoringcontract.TraceDetailErrorUnavailable, err)
 	}

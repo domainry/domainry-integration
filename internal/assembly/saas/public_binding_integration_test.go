@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	flowWorkspace = "workspace-flow"
+	flowTenant    = "tenant-flow"
 	flowConnector = "crm"
 	flowProvider  = "contract_probe"
 	flowOperation = "deliver"
@@ -50,8 +50,8 @@ type publicFlowOutcome struct {
 	RollbackMaterialRows int
 	WrongActionStatus    int
 	WrongActionCode      string
-	WrongWorkspaceStatus int
-	WrongWorkspaceCode   string
+	WrongTenantStatus    int
+	WrongTenantCode      string
 	AllowedStatus        int
 }
 
@@ -135,7 +135,7 @@ func runPublicFlow(t *testing.T, topology publicFlowTopology) publicFlowOutcome 
 	}
 
 	requirement := integrationsdk.ConnectionRequirement{
-		Key: "primary", WorkspaceID: flowWorkspace, ConnectorKey: flowConnector, ProviderKey: flowProvider,
+		Key: "primary", TenantID: flowTenant, ConnectorKey: flowConnector, ProviderKey: flowProvider,
 		Name: "Flow", Config: json.RawMessage(`{"endpoint":"https://provider.example"}`),
 	}
 	if err := topology.binding.Requirements().SynchronizeConnections(t.Context(), []integrationsdk.ConnectionRequirement{requirement}); err != nil {
@@ -146,18 +146,18 @@ func runPublicFlow(t *testing.T, topology publicFlowTopology) publicFlowOutcome 
 		t.Fatal("public Integration Binding does not expose Management")
 	}
 	management := managementBinding.Management()
-	manifestConnection, err := management.GetConnection(t.Context(), flowWorkspace, "primary")
+	manifestConnection, err := management.GetConnection(t.Context(), flowTenant, "primary")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if manifestConnection.Status != "configured" {
 		t.Fatalf("connection requirement status=%q, want configured until the required secret reference is managed", manifestConnection.Status)
 	}
-	secret, err := management.UpsertSecret(t.Context(), flowWorkspace, "delivery-token", "admin-flow", integrationsdk.SecretInput{Kind: "bearer_token", Value: "plain-token"})
+	secret, err := management.UpsertSecret(t.Context(), flowTenant, "delivery-token", "admin-flow", integrationsdk.SecretInput{Kind: "bearer_token", Value: "plain-token"})
 	if err != nil || !secret.Configured {
 		t.Fatalf("secret=%#v err=%v", secret, err)
 	}
-	connection, err := management.UpsertConnection(t.Context(), flowWorkspace, "primary", "admin-flow", integrationsdk.ConnectionInput{
+	connection, err := management.UpsertConnection(t.Context(), flowTenant, "primary", "admin-flow", integrationsdk.ConnectionInput{
 		ConnectorKey: flowConnector, ProviderKey: flowProvider, Name: "Flow", Status: "active",
 		Config: map[string]any{"endpoint": "https://provider.example"}, SecretRefs: map[string]string{"token": "secret:delivery-token"},
 	})
@@ -166,7 +166,7 @@ func runPublicFlow(t *testing.T, topology publicFlowTopology) publicFlowOutcome 
 	}
 
 	request := integrationsdk.DeliveryRequest{
-		MessageID: "flow-message", DeduplicationKey: "flow-order:1", WorkspaceID: flowWorkspace,
+		MessageID: "flow-message", DeduplicationKey: "flow-order:1", TenantID: flowTenant,
 		ConnectorKey: flowConnector, ConnectionKey: "primary", Operation: flowOperation,
 		Payload: json.RawMessage(`{"record_id":"record-1"}`),
 	}
@@ -194,14 +194,14 @@ func runPublicFlow(t *testing.T, topology publicFlowTopology) publicFlowOutcome 
 		t.Fatalf("Provider calls=%d resolved_secret=%q", providerCalls, resolvedSecret)
 	}
 	var invocationCount int
-	if err := topology.database.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM _integration_invocations WHERE workspace_id = ? AND request_ref = ?`, flowWorkspace, request.MessageID).Scan(&invocationCount); err != nil {
+	if err := topology.database.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM _integration_invocations WHERE tenant_id = ? AND request_ref = ?`, flowTenant, request.MessageID).Scan(&invocationCount); err != nil {
 		t.Fatal(err)
 	}
 	if invocationCount != 1 {
 		t.Fatalf("source-owned invocation rows=%d, want one durable idempotency record", invocationCount)
 	}
 	var ciphertext string
-	if err := topology.database.QueryRowContext(t.Context(), `SELECT ciphertext FROM _integration_secret_materials WHERE workspace_id = ? AND secret_key = ?`, flowWorkspace, "delivery-token").Scan(&ciphertext); err != nil {
+	if err := topology.database.QueryRowContext(t.Context(), `SELECT ciphertext FROM _integration_secret_materials WHERE tenant_id = ? AND secret_key = ?`, flowTenant, "delivery-token").Scan(&ciphertext); err != nil {
 		t.Fatal(err)
 	}
 	if ciphertext != "encrypted:plain-token" {
@@ -211,7 +211,7 @@ func runPublicFlow(t *testing.T, topology publicFlowTopology) publicFlowOutcome 
 	if _, err := topology.database.ExecContext(t.Context(), `CREATE TRIGGER reject_flow_secret BEFORE INSERT ON _integration_secrets WHEN NEW.secret_key = 'rollback-token' BEGIN SELECT RAISE(ABORT, 'forced metadata failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := management.UpsertSecret(t.Context(), flowWorkspace, "rollback-token", "admin-flow", integrationsdk.SecretInput{Kind: "bearer_token", Value: "must-rollback"}); err == nil {
+	if _, err := management.UpsertSecret(t.Context(), flowTenant, "rollback-token", "admin-flow", integrationsdk.SecretInput{Kind: "bearer_token", Value: "must-rollback"}); err == nil {
 		t.Fatal("forced secret metadata failure was not returned")
 	}
 	metadataRows := countFlowRows(t, topology.database, "_integration_secrets", "rollback-token")
@@ -220,17 +220,17 @@ func runPublicFlow(t *testing.T, topology publicFlowTopology) publicFlowOutcome 
 		t.Fatalf("secret transaction partially committed metadata=%d material=%d", metadataRows, materialRows)
 	}
 
-	wrongActionStatus, wrongActionCode := requestConnection(t, topology.binding, flowWorkspace, integrationsdk.ActionIntegrationConnectionsList)
-	wrongWorkspaceStatus, wrongWorkspaceCode := requestConnection(t, topology.binding, "workspace-other", integrationsdk.ActionIntegrationConnectionsGet)
-	allowedStatus, _ := requestConnection(t, topology.binding, flowWorkspace, integrationsdk.ActionIntegrationConnectionsGet)
+	wrongActionStatus, wrongActionCode := requestConnection(t, topology.binding, flowTenant, integrationsdk.ActionIntegrationConnectionsList)
+	wrongTenantStatus, wrongTenantCode := requestConnection(t, topology.binding, "tenant-other", integrationsdk.ActionIntegrationConnectionsGet)
+	allowedStatus, _ := requestConnection(t, topology.binding, flowTenant, integrationsdk.ActionIntegrationConnectionsGet)
 	if wrongActionStatus != http.StatusForbidden || wrongActionCode != "backend.integration.permission_denied" {
 		t.Fatalf("wrong-action authorization status=%d code=%q", wrongActionStatus, wrongActionCode)
 	}
-	if wrongWorkspaceStatus != http.StatusBadRequest || wrongWorkspaceCode != "backend.integration.management_failed" {
-		t.Fatalf("cross-workspace read status=%d code=%q", wrongWorkspaceStatus, wrongWorkspaceCode)
+	if wrongTenantStatus != http.StatusBadRequest || wrongTenantCode != "backend.integration.management_failed" {
+		t.Fatalf("cross-tenant read status=%d code=%q", wrongTenantStatus, wrongTenantCode)
 	}
 	if allowedStatus != http.StatusOK {
-		t.Fatalf("exact workspace/action authorization status=%d", allowedStatus)
+		t.Fatalf("exact tenant/action authorization status=%d", allowedStatus)
 	}
 
 	return publicFlowOutcome{
@@ -240,7 +240,7 @@ func runPublicFlow(t *testing.T, topology publicFlowTopology) publicFlowOutcome 
 		ProviderCalls: providerCalls, ResolvedSecret: resolvedSecret, PersistedCiphertext: ciphertext,
 		RollbackMetadataRows: metadataRows, RollbackMaterialRows: materialRows,
 		WrongActionStatus: wrongActionStatus, WrongActionCode: wrongActionCode,
-		WrongWorkspaceStatus: wrongWorkspaceStatus, WrongWorkspaceCode: wrongWorkspaceCode, AllowedStatus: allowedStatus,
+		WrongTenantStatus: wrongTenantStatus, WrongTenantCode: wrongTenantCode, AllowedStatus: allowedStatus,
 	}
 }
 
@@ -273,21 +273,21 @@ func countFlowRows(t *testing.T, database *sql.DB, table, key string) int {
 		t.Fatalf("unsupported flow table %q", table)
 	}
 	var count int
-	query := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE workspace_id = ? AND secret_key = ?", table)
-	if err := database.QueryRowContext(t.Context(), query, flowWorkspace, key).Scan(&count); err != nil {
+	query := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE tenant_id = ? AND secret_key = ?", table)
+	if err := database.QueryRowContext(t.Context(), query, flowTenant, key).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	return count
 }
 
-func requestConnection(t *testing.T, binding integrationsdk.Binding, workspaceID, permissionKey string) (int, string) {
+func requestConnection(t *testing.T, binding integrationsdk.Binding, tenantID, permissionKey string) (int, string) {
 	t.Helper()
 	provider, ok := binding.(modulehttp.Provider)
 	if !ok || len(provider.HTTPAdapters()) != 1 {
 		t.Fatal("public Integration Binding has no product HTTP adapter")
 	}
 	request := httptest.NewRequest(http.MethodGet, "/integration/connections/primary", nil)
-	request = request.WithContext(identitysdk.WithRequestIdentity(request.Context(), identitysdk.RequestIdentity{Principal: publicFlowPrincipal(workspaceID, permissionKey)}))
+	request = request.WithContext(identitysdk.WithRequestIdentity(request.Context(), identitysdk.RequestIdentity{Principal: publicFlowPrincipal(tenantID, permissionKey)}))
 	recorder := httptest.NewRecorder()
 	provider.HTTPAdapters()[0].Handler().ServeHTTP(recorder, request)
 	var body struct {
@@ -297,20 +297,20 @@ func requestConnection(t *testing.T, binding integrationsdk.Binding, workspaceID
 	return recorder.Code, body.Code
 }
 
-func publicFlowPrincipal(workspaceID, permissionKey string) identitysdk.Principal {
+func publicFlowPrincipal(tenantID, permissionKey string) identitysdk.Principal {
 	separator := strings.LastIndex(permissionKey, ".")
 	resource, action := permissionKey[:separator], permissionKey[separator+1:]
 	bundle := &identitysdk.AccessBundle{
 		ContractVersion:       identitysdk.CurrentPolicyBundleVersion,
 		AuthorizationRevision: "flow-revision", ExpiresAt: time.Now().UTC().Add(time.Hour),
-		Subject:        identitysdk.Subject{WorkspaceID: identitysdk.WorkspaceID(workspaceID), SubjectID: "admin-flow"},
+		Subject:        identitysdk.Subject{TenantID: identitysdk.TenantID(tenantID), SubjectID: "admin-flow"},
 		FunctionGrants: []identitysdk.FunctionGrant{{Resource: identitysdk.ResourceType(resource), Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow}},
 		DataPolicies: []identitysdk.DataPolicy{{
 			Key: permissionKey, Resource: identitysdk.ResourceType(resource), Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow,
 			DataScopes: []identitysdk.DataScope{identitysdk.DataScopeAll},
 		}},
 	}
-	return identitysdk.Principal{Known: true, WorkspaceID: workspaceID, UserID: "admin-flow", AccessBundle: bundle}
+	return identitysdk.Principal{Known: true, TenantID: tenantID, UserID: "admin-flow", AccessBundle: bundle}
 }
 
 type publicFlowHost struct {

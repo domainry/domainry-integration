@@ -62,10 +62,10 @@ func oauthFailureCode(err error, fallback string) string {
 }
 
 func oauthScopeAllowed(subject integrationsdk.ConnectionAccountSubject, scope integrationsdk.ConnectionAccountScope) bool {
-	return scope == integrationsdk.ConnectionAccountScopePersonal && subject.Access.Personal || scope == integrationsdk.ConnectionAccountScopeWorkspace && subject.Access.Workspace
+	return scope == integrationsdk.ConnectionAccountScopePersonal && subject.Access.Personal || scope == integrationsdk.ConnectionAccountScopeTenant && subject.Access.Tenant
 }
 func (s *ManagementStore) readOAuthSession(ctx context.Context, subject integrationsdk.ConnectionAccountSubject, where query.Predicate) (oauthSessionRecord, error) {
-	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_oauth_sessions").Columns("session_json", "status", "application_revision", "verifier_ciphertext", "expires_at", "exchange_deadline").Where(query.And(query.Equal("workspace_id", subject.WorkspaceID), query.Equal("user_id", subject.UserID), where)).Limit(1).Build()
+	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_oauth_sessions").Columns("session_json", "status", "application_revision", "verifier_ciphertext", "expires_at", "exchange_deadline").Where(query.And(query.Equal("tenant_id", subject.TenantID), query.Equal("user_id", subject.UserID), where)).Limit(1).Build()
 	if err != nil {
 		return oauthSessionRecord{}, err
 	}
@@ -85,7 +85,7 @@ func (s *ManagementStore) readOAuthSession(ctx context.Context, subject integrat
 	return value, nil
 }
 func (s *ManagementStore) StartOAuthAuthorization(ctx context.Context, subject integrationsdk.ConnectionAccountSubject, input integrationsdk.OAuthAuthorizationInput) (integrationsdk.OAuthAuthorizationSession, error) {
-	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, subject.WorkspaceID, subjectFenceReference{"subject", "", subject.UserID}); err != nil {
+	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, subject.TenantID, subjectFenceReference{"subject", "", subject.UserID}); err != nil {
 		return integrationsdk.OAuthAuthorizationSession{}, err
 	}
 	subject, err := normalizedConnectionAccountSubject(subject)
@@ -98,7 +98,7 @@ func (s *ManagementStore) StartOAuthAuthorization(ctx context.Context, subject i
 	if !oauthScopeAllowed(subject, input.Scope) {
 		return integrationsdk.OAuthAuthorizationSession{}, fmt.Errorf("Integration OAuth account scope is not authorized")
 	}
-	app, _, err := s.oauthApplication(ctx, subject.WorkspaceID, strings.TrimSpace(input.ApplicationKey))
+	app, _, err := s.oauthApplication(ctx, subject.TenantID, strings.TrimSpace(input.ApplicationKey))
 	if err != nil || !app.Enabled {
 		return integrationsdk.OAuthAuthorizationSession{}, fmt.Errorf("Integration OAuth application is unavailable")
 	}
@@ -136,11 +136,11 @@ func (s *ManagementStore) StartOAuthAuthorization(ctx context.Context, subject i
 		return integrationsdk.OAuthAuthorizationSession{}, err
 	}
 	sum := sha256.Sum256([]byte(verifier))
-	target, err := authorizer.AuthorizationURL(connector.OAuthAuthorizationRequest{Connection: connector.Connection{ConnectorKey: app.ConnectorKey, ProviderKey: app.ProviderKey, WorkspaceID: subject.WorkspaceID, Config: app.ConnectionConfig}, ClientID: app.ClientID, RedirectURI: app.RedirectURI, Scopes: input.Scopes, State: state, CodeChallenge: base64.RawURLEncoding.EncodeToString(sum[:])})
+	target, err := authorizer.AuthorizationURL(connector.OAuthAuthorizationRequest{Connection: connector.Connection{ConnectorKey: app.ConnectorKey, ProviderKey: app.ProviderKey, TenantID: subject.TenantID, Config: app.ConnectionConfig}, ClientID: app.ClientID, RedirectURI: app.RedirectURI, Scopes: input.Scopes, State: state, CodeChallenge: base64.RawURLEncoding.EncodeToString(sum[:])})
 	if err != nil {
 		return integrationsdk.OAuthAuthorizationSession{}, fmt.Errorf("Integration OAuth authorization configuration is invalid")
 	}
-	ciphertext, err := s.cipher.EncryptSecretMaterial(ctx, subject.WorkspaceID, id, verifier)
+	ciphertext, err := s.cipher.EncryptSecretMaterial(ctx, subject.TenantID, id, verifier)
 	if err != nil {
 		return integrationsdk.OAuthAuthorizationSession{}, fmt.Errorf("Integration OAuth session encryption failed")
 	}
@@ -150,7 +150,7 @@ func (s *ManagementStore) StartOAuthAuthorization(ctx context.Context, subject i
 		return integrationsdk.OAuthAuthorizationSession{}, err
 	}
 	now := ownerNow()
-	statement, args, err := query.NewInsertBuilder(s.dialect, "_integration_oauth_sessions").Columns("session_id", "workspace_id", "user_id", "application_key", "application_revision", "state_hash", "status", "session_json", "verifier_ciphertext", "expires_at", "exchange_deadline", "created_at", "updated_at").Values(id, subject.WorkspaceID, subject.UserID, app.Key, timestampMillis(app.UpdatedAt), oauthHash(state), "pending", string(raw), ciphertext, timestampMillis(value.Session.ExpiresAt), int64(0), timestampMillis(now), timestampMillis(now)).Build()
+	statement, args, err := query.NewInsertBuilder(s.dialect, "_integration_oauth_sessions").Columns("session_id", "tenant_id", "user_id", "application_key", "application_revision", "state_hash", "status", "session_json", "verifier_ciphertext", "expires_at", "exchange_deadline", "created_at", "updated_at").Values(id, subject.TenantID, subject.UserID, app.Key, timestampMillis(app.UpdatedAt), oauthHash(state), "pending", string(raw), ciphertext, timestampMillis(value.Session.ExpiresAt), int64(0), timestampMillis(now), timestampMillis(now)).Build()
 	if err != nil {
 		return integrationsdk.OAuthAuthorizationSession{}, err
 	}
@@ -165,7 +165,7 @@ func (s *ManagementStore) updateOAuthSession(ctx context.Context, subject integr
 	if err != nil {
 		return err
 	}
-	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_oauth_sessions").Set("status", record.Session.Status).Set("session_json", string(raw)).Set("verifier_ciphertext", "").Set("exchange_deadline", timestampMillis(record.ExchangeDeadline)).Set("updated_at", timestampMillis(ownerNow())).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, subject.WorkspaceID, "_integration_oauth_sessions", record.Session.SessionID), query.And(query.Equal("workspace_id", subject.WorkspaceID), query.Equal("user_id", subject.UserID), query.Equal("session_id", record.Session.SessionID), query.Equal("status", previous)))).Build()
+	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_oauth_sessions").Set("status", record.Session.Status).Set("session_json", string(raw)).Set("verifier_ciphertext", "").Set("exchange_deadline", timestampMillis(record.ExchangeDeadline)).Set("updated_at", timestampMillis(ownerNow())).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, subject.TenantID, "_integration_oauth_sessions", record.Session.SessionID), query.And(query.Equal("tenant_id", subject.TenantID), query.Equal("user_id", subject.UserID), query.Equal("session_id", record.Session.SessionID), query.Equal("status", previous)))).Build()
 	if err != nil {
 		return err
 	}
@@ -245,7 +245,7 @@ func (s *ManagementStore) CompleteOAuthAuthorization(ctx context.Context, subjec
 	if session.Status != "pending" {
 		return session, nil
 	}
-	app, ciphertext, err := s.oauthApplication(ctx, subject.WorkspaceID, record.Session.ApplicationKey)
+	app, ciphertext, err := s.oauthApplication(ctx, subject.TenantID, record.Session.ApplicationKey)
 	if err != nil || !app.Enabled || app.UpdatedAt != record.Revision {
 		return integrationsdk.OAuthAuthorizationSession{}, fmt.Errorf("Integration OAuth application changed; restart authorization")
 	}
@@ -263,11 +263,11 @@ func (s *ManagementStore) CompleteOAuthAuthorization(ctx context.Context, subjec
 	if !ok {
 		return integrationsdk.OAuthAuthorizationSession{}, fmt.Errorf("Integration OAuth provider is unavailable")
 	}
-	secret, err := s.cipher.DecryptSecretMaterial(ctx, subject.WorkspaceID, "oauth_application_"+app.Key, ciphertext)
+	secret, err := s.cipher.DecryptSecretMaterial(ctx, subject.TenantID, "oauth_application_"+app.Key, ciphertext)
 	if err != nil {
 		return integrationsdk.OAuthAuthorizationSession{}, fmt.Errorf("Integration OAuth application credentials are unavailable")
 	}
-	verifier, err := s.cipher.DecryptSecretMaterial(ctx, subject.WorkspaceID, record.Session.SessionID, record.VerifierCiphertext)
+	verifier, err := s.cipher.DecryptSecretMaterial(ctx, subject.TenantID, record.Session.SessionID, record.VerifierCiphertext)
 	if err != nil {
 		return integrationsdk.OAuthAuthorizationSession{}, fmt.Errorf("Integration OAuth verifier is unavailable")
 	}
@@ -280,7 +280,7 @@ func (s *ManagementStore) CompleteOAuthAuthorization(ctx context.Context, subjec
 	// browser so successful credentials can still be persisted. Never retry this I/O.
 	completion, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
 	defer cancel()
-	tokens, exchangeErr := authorizer.ExchangeAuthorizationCode(completion, connector.OAuthCodeExchangeRequest{Connection: connector.Connection{ConnectorKey: app.ConnectorKey, ProviderKey: app.ProviderKey, WorkspaceID: subject.WorkspaceID, Config: app.ConnectionConfig}, ClientID: app.ClientID, ClientSecret: secret, RedirectURI: app.RedirectURI, RequestedScopes: record.Session.RequestedScopes, Code: input.Code, CodeVerifier: verifier})
+	tokens, exchangeErr := authorizer.ExchangeAuthorizationCode(completion, connector.OAuthCodeExchangeRequest{Connection: connector.Connection{ConnectorKey: app.ConnectorKey, ProviderKey: app.ProviderKey, TenantID: subject.TenantID, Config: app.ConnectionConfig}, ClientID: app.ClientID, ClientSecret: secret, RedirectURI: app.RedirectURI, RequestedScopes: record.Session.RequestedScopes, Code: input.Code, CodeVerifier: verifier})
 	if exchangeErr != nil {
 		record.Session.Status = "needs_reauthorization"
 		record.Session.FailureCode = oauthFailureCode(exchangeErr, "integration.oauth.exchange_failed")
@@ -308,13 +308,13 @@ func (s *ManagementStore) CompleteOAuthAuthorization(ctx context.Context, subjec
 	accountProbe, accountProbeEnabled := provider.(interface{ ProviderAccountProbeEnabled() bool })
 	if tester, ok := provider.(connector.ConnectionTester); ok && accountProbeEnabled && accountProbe.ProviderAccountProbeEnabled() {
 		probeConnection := connector.Connection{
-			Key: key, WorkspaceID: subject.WorkspaceID,
+			Key: key, TenantID: subject.TenantID,
 			ConnectorKey: app.ConnectorKey, ProviderKey: app.ProviderKey, Name: record.Name, Status: "active", Config: app.ConnectionConfig,
 		}
 		probe, probeErr := tester.TestConnection(completion, connector.TestConnectionRequest{
 			ConnectorKey: app.ConnectorKey, ProviderKey: app.ProviderKey, Connection: probeConnection,
 			Secrets:   map[string]string{"access_token": tokens.AccessToken, "refresh_token": tokens.RefreshToken, "client_id": app.ClientID, "client_secret": secret},
-			Principal: connector.Principal{UserID: subject.UserID, WorkspaceID: subject.WorkspaceID, IsAuthenticated: true},
+			Principal: connector.Principal{UserID: subject.UserID, TenantID: subject.TenantID, IsAuthenticated: true},
 		})
 		if updated := strings.TrimSpace(probe.SecretUpdates["access_token"]); updated != "" {
 			tokens.AccessToken = updated
@@ -343,7 +343,7 @@ func (s *ManagementStore) CompleteOAuthAuthorization(ctx context.Context, subjec
 			}
 			return record.Session, nil
 		}
-		key, err = s.providerAccountConnectionKey(completion, subject.WorkspaceID, app.ConnectorKey, app.ProviderKey, identity)
+		key, err = s.providerAccountConnectionKey(completion, subject.TenantID, app.ConnectorKey, app.ProviderKey, identity)
 		if err != nil {
 			record.Session.Status = "rejected"
 			record.Session.FailureCode = "integration.oauth.account_identity_unavailable"
@@ -355,25 +355,25 @@ func (s *ManagementStore) CompleteOAuthAuthorization(ctx context.Context, subjec
 		credentialKey = key
 	}
 	// Access and refresh tokens belong to this account. OAuth application client
-	// credentials are referenced once per workspace so rotations take effect for
+	// credentials are referenced once per tenant so rotations take effect for
 	// every account without copying the client secret into every Connection.
 	err = s.withTransaction(completion, func(tx *ManagementStore) error {
 		current, e := tx.readOAuthSession(completion, subject, query.Equal("session_id", record.Session.SessionID))
 		if e != nil || current.Session.Status != "exchanging" {
 			return fmt.Errorf("Integration OAuth session changed")
 		}
-		currentApp, _, e := tx.oauthApplication(completion, subject.WorkspaceID, app.Key)
+		currentApp, _, e := tx.oauthApplication(completion, subject.TenantID, app.Key)
 		if e != nil || !currentApp.Enabled || currentApp.UpdatedAt != record.Revision {
 			return fmt.Errorf("Integration OAuth application changed")
 		}
-		trusted := integrationmodel.WithAccessScope(completion, integrationmodel.AccessScope{WorkspaceID: subject.WorkspaceID, ActorID: subject.UserID, PermissionKey: "integration.oauth_authorizations.complete", Unrestricted: true})
+		trusted := integrationmodel.WithAccessScope(completion, integrationmodel.AccessScope{TenantID: subject.TenantID, ActorID: subject.UserID, PermissionKey: "integration.oauth_authorizations.complete", Unrestricted: true})
 		refs := map[string]string{
 			"client_id":     oauthApplicationCredentialReference(app.Key, "client_id"),
 			"client_secret": oauthApplicationCredentialReference(app.Key, "client_secret"),
 		}
 		for field, value := range map[string]string{"access_token": tokens.AccessToken, "refresh_token": tokens.RefreshToken} {
 			secretKey := credentialKey + "_" + field
-			if _, e = tx.UpsertSecret(trusted, subject.WorkspaceID, secretKey, subject.UserID, integrationsdk.SecretInput{Kind: field, Value: value}); e != nil {
+			if _, e = tx.UpsertSecret(trusted, subject.TenantID, secretKey, subject.UserID, integrationsdk.SecretInput{Kind: field, Value: value}); e != nil {
 				return e
 			}
 			refs[field] = "secret:" + secretKey
@@ -388,7 +388,7 @@ func (s *ManagementStore) CompleteOAuthAuthorization(ctx context.Context, subjec
 				config["scope"] = strings.Join(tokens.GrantedScopes, " ")
 			}
 		}
-		connection, e := tx.UpsertConnection(trusted, subject.WorkspaceID, key, subject.UserID, integrationsdk.ConnectionInput{ConnectorKey: app.ConnectorKey, ProviderKey: app.ProviderKey, Name: record.Name, Status: "active", Config: config, SecretRefs: refs})
+		connection, e := tx.UpsertConnection(trusted, subject.TenantID, key, subject.UserID, integrationsdk.ConnectionInput{ConnectorKey: app.ConnectorKey, ProviderKey: app.ProviderKey, Name: record.Name, Status: "active", Config: config, SecretRefs: refs})
 		if e != nil {
 			return e
 		}
@@ -396,11 +396,11 @@ func (s *ManagementStore) CompleteOAuthAuthorization(ctx context.Context, subjec
 		if registration.Scope == integrationsdk.ConnectionAccountScopePersonal {
 			registration.OwnerUserID = subject.UserID
 		}
-		account, e := tx.RegisterConnectionAccount(trusted, subject.WorkspaceID, key, subject.UserID, registration)
+		account, e := tx.RegisterConnectionAccount(trusted, subject.TenantID, key, subject.UserID, registration)
 		if e != nil {
 			return e
 		}
-		if e = tx.saveConnectionGrant(completion, subject.WorkspaceID, key, tokens.GrantedScopes); e != nil {
+		if e = tx.saveConnectionGrant(completion, subject.TenantID, key, tokens.GrantedScopes); e != nil {
 			return e
 		}
 		if len(providerAccountDetails) != 0 {

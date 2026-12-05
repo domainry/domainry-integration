@@ -107,8 +107,8 @@ func providerAccountSubjectHash(providerKey, subject string) string {
 // providerAccountConnectionKey reuses a connection already bound to the same
 // upstream account. For a first authorization the stable provider subject,
 // rather than the one-time OAuth session, owns the key. The connections table's
-// workspace/key uniqueness then closes concurrent duplicate authorizations.
-func (s *ManagementStore) providerAccountConnectionKey(ctx context.Context, workspaceID, connectorKey, providerKey string, probe *providerAccountProbe) (string, error) {
+// tenant/key uniqueness then closes concurrent duplicate authorizations.
+func (s *ManagementStore) providerAccountConnectionKey(ctx context.Context, tenantID, connectorKey, providerKey string, probe *providerAccountProbe) (string, error) {
 	if probe == nil || strings.TrimSpace(probe.Subject) == "" {
 		return "", fmt.Errorf("Integration provider account identity is unavailable")
 	}
@@ -116,7 +116,7 @@ func (s *ManagementStore) providerAccountConnectionKey(ctx context.Context, work
 	statement, args, err := query.NewSelectBuilder(s.dialect, providerAccountRouteTable).
 		Columns("connection_key").
 		Where(query.And(
-			query.Equal("workspace_id", strings.TrimSpace(workspaceID)),
+			query.Equal("tenant_id", strings.TrimSpace(tenantID)),
 			query.Equal("connector_key", strings.TrimSpace(connectorKey)),
 			query.Equal("provider_key", strings.TrimSpace(providerKey)),
 			query.Equal("subject_hash", subjectHash),
@@ -150,7 +150,7 @@ func (s *ManagementStore) providerAccountConnectionKey(ctx context.Context, work
 		return key, nil
 	}
 	identity := strings.TrimSpace(connectorKey) + "\x00" + strings.TrimSpace(providerKey) + "\x00" + strings.TrimSpace(probe.Subject)
-	return ownerID("account_oauth_", workspaceID, identity), nil
+	return ownerID("account_oauth_", tenantID, identity), nil
 }
 
 func (s *ManagementStore) replaceProviderAccountRoutes(ctx context.Context, tested integrationsdk.Connection, raw json.RawMessage) error {
@@ -163,17 +163,17 @@ func (s *ManagementStore) replaceProviderAccountRoutes(ctx context.Context, test
 			return store.replaceProviderAccountRoutes(ctx, tested, raw)
 		})
 	}
-	current, err := s.GetConnection(ctx, tested.WorkspaceID, tested.Key)
+	current, err := s.GetConnection(ctx, tested.TenantID, tested.Key)
 	if err != nil {
 		return err
 	}
 	if current.ConnectorKey != tested.ConnectorKey || current.ProviderKey != tested.ProviderKey || current.UpdatedAt != tested.UpdatedAt || current.Status != tested.Status {
 		return fmt.Errorf("Integration connection changed while resolving its provider account")
 	}
-	if err = guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, current.WorkspaceID, subjectFenceReference{"connection", "", current.Key}); err != nil {
+	if err = guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, current.TenantID, subjectFenceReference{"connection", "", current.Key}); err != nil {
 		return err
 	}
-	where := query.And(query.Equal("workspace_id", current.WorkspaceID), query.Equal("connection_key", current.Key))
+	where := query.And(query.Equal("tenant_id", current.TenantID), query.Equal("connection_key", current.Key))
 	statement, args, err := query.NewDeleteBuilder(s.dialect, providerAccountRouteTable).Where(where).Build()
 	if err != nil {
 		return err
@@ -187,8 +187,8 @@ func (s *ManagementStore) replaceProviderAccountRoutes(ctx context.Context, test
 		digest := providerAccountRouteDigest(current.ConnectorKey, current.ProviderKey, route.Kind, route.Value)
 		hash := hex.EncodeToString(digest[:])
 		insert, values, buildErr := query.NewInsertBuilder(s.dialect, providerAccountRouteTable).
-			Columns("workspace_id", "connection_key", "connector_key", "provider_key", "subject_hash", "route_kind", "route_hash", "route_bucket", "status", "created_at", "updated_at").
-			Values(current.WorkspaceID, current.Key, current.ConnectorKey, current.ProviderKey, subjectHash, route.Kind, hash, int(digest[0]), providerAccountRouteStatus(current.Status), now, now).Build()
+			Columns("tenant_id", "connection_key", "connector_key", "provider_key", "subject_hash", "route_kind", "route_hash", "route_bucket", "status", "created_at", "updated_at").
+			Values(current.TenantID, current.Key, current.ConnectorKey, current.ProviderKey, subjectHash, route.Kind, hash, int(digest[0]), providerAccountRouteStatus(current.Status), now, now).Build()
 		if buildErr != nil {
 			return buildErr
 		}
@@ -207,7 +207,7 @@ func providerAccountRouteStatus(connectionStatus string) string {
 }
 
 func (s *ManagementStore) syncProviderAccountRouteStatus(ctx context.Context, connection integrationsdk.Connection) error {
-	where := query.And(query.Equal("workspace_id", connection.WorkspaceID), query.Equal("connection_key", connection.Key))
+	where := query.And(query.Equal("tenant_id", connection.TenantID), query.Equal("connection_key", connection.Key))
 	remove, args, err := query.NewDeleteBuilder(s.dialect, providerAccountRouteTable).Where(query.And(where, query.Or(query.NotEqual("connector_key", connection.ConnectorKey), query.NotEqual("provider_key", connection.ProviderKey)))).Build()
 	if err != nil {
 		return err
@@ -225,10 +225,10 @@ func (s *ManagementStore) syncProviderAccountRouteStatus(ctx context.Context, co
 	return err
 }
 
-func (s *ManagementStore) setProviderAccountRoutesInactive(ctx context.Context, workspaceID, connectionKey string) error {
+func (s *ManagementStore) setProviderAccountRoutesInactive(ctx context.Context, tenantID, connectionKey string) error {
 	statement, args, err := query.NewUpdateBuilder(s.dialect, providerAccountRouteTable).
 		Set("status", "inactive").Set("updated_at", timestampMillis(ownerNow())).
-		Where(query.And(query.Equal("workspace_id", strings.TrimSpace(workspaceID)), query.Equal("connection_key", strings.TrimSpace(connectionKey)), query.NotEqual("status", "inactive"))).Build()
+		Where(query.And(query.Equal("tenant_id", strings.TrimSpace(tenantID)), query.Equal("connection_key", strings.TrimSpace(connectionKey)), query.NotEqual("status", "inactive"))).Build()
 	if err != nil {
 		return err
 	}
@@ -236,9 +236,9 @@ func (s *ManagementStore) setProviderAccountRoutesInactive(ctx context.Context, 
 	return err
 }
 
-func (s *ManagementStore) deleteProviderAccountRoutes(ctx context.Context, workspaceID, connectionKey string) error {
+func (s *ManagementStore) deleteProviderAccountRoutes(ctx context.Context, tenantID, connectionKey string) error {
 	statement, args, err := query.NewDeleteBuilder(s.dialect, providerAccountRouteTable).
-		Where(query.And(query.Equal("workspace_id", strings.TrimSpace(workspaceID)), query.Equal("connection_key", strings.TrimSpace(connectionKey)))).Build()
+		Where(query.And(query.Equal("tenant_id", strings.TrimSpace(tenantID)), query.Equal("connection_key", strings.TrimSpace(connectionKey)))).Build()
 	if err != nil {
 		return err
 	}

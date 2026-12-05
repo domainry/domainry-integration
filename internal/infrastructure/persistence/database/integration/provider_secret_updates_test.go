@@ -57,7 +57,7 @@ func (p *refreshResultProvider) TestConnection(ctx context.Context, request conn
 // AES-GCM and keeps all credentials synthetic and scoped to a temporary DB.
 type refreshTestCipher struct{ rejectRotation bool }
 
-func (c *refreshTestCipher) EncryptSecretMaterial(_ context.Context, workspace, key, value string) (string, error) {
+func (c *refreshTestCipher) EncryptSecretMaterial(_ context.Context, tenant, key, value string) (string, error) {
 	if c.rejectRotation && value == "rotated-token" {
 		return "", refreshStorageFailure
 	}
@@ -67,9 +67,9 @@ func (c *refreshTestCipher) EncryptSecretMaterial(_ context.Context, workspace, 
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	return base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(value), []byte(workspace+"\x00"+key))), nil
+	return base64.StdEncoding.EncodeToString(gcm.Seal(nonce, nonce, []byte(value), []byte(tenant+"\x00"+key))), nil
 }
-func (*refreshTestCipher) DecryptSecretMaterial(_ context.Context, workspace, key, value string) (string, error) {
+func (*refreshTestCipher) DecryptSecretMaterial(_ context.Context, tenant, key, value string) (string, error) {
 	raw, err := base64.StdEncoding.DecodeString(value)
 	if err != nil {
 		return "", err
@@ -79,7 +79,7 @@ func (*refreshTestCipher) DecryptSecretMaterial(_ context.Context, workspace, ke
 	if len(raw) < gcm.NonceSize() {
 		return "", errors.New("invalid test ciphertext")
 	}
-	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], []byte(workspace+"\x00"+key))
+	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], []byte(tenant+"\x00"+key))
 	return string(plain), err
 }
 
@@ -99,15 +99,15 @@ func TestCredentialRotationPersistsIndependentlyOfProviderOutcome(t *testing.T) 
 				}
 				management := NewManagementStore(db, dialect, crypt, delivery)
 				scope := func(permission string) context.Context {
-					return integrationmodel.WithAccessScope(t.Context(), integrationmodel.AccessScope{WorkspaceID: "workspace-a", PermissionKey: permission, ActorID: "user-a", Unrestricted: true})
+					return integrationmodel.WithAccessScope(t.Context(), integrationmodel.AccessScope{TenantID: "tenant-a", PermissionKey: permission, ActorID: "user-a", Unrestricted: true})
 				}
 				ctx := scope("integration.secrets.upsert")
-				if _, err := management.UpsertSecret(ctx, "workspace-a", "owned-token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
+				if _, err := management.UpsertSecret(ctx, "tenant-a", "owned-token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
 					t.Fatal(err)
 				}
 				refs := map[string]string{"token": "secret:owned-token"}
 				ctx = scope("integration.connections.upsert")
-				if _, err := management.UpsertConnection(ctx, "workspace-a", "owned-connection", "user-a", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "probe", Status: "active", SecretRefs: refs}); err != nil {
+				if _, err := management.UpsertConnection(ctx, "tenant-a", "owned-connection", "user-a", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "probe", Status: "active", SecretRefs: refs}); err != nil {
 					t.Fatal(err)
 				}
 				var result any
@@ -115,13 +115,13 @@ func TestCredentialRotationPersistsIndependentlyOfProviderOutcome(t *testing.T) 
 				switch operation {
 				case "call":
 					ctx = scope("integration.providers.call")
-					result, err = NewOperationsStore(db, dialect, delivery, nil, newTestDefinitionStore()).Call(ctx, integrationmodel.ProviderCallRequest{RequestID: "rotation", WorkspaceID: "workspace-a", ConnectorKey: "crm", ConnectionKey: "owned-connection", Operation: "lookup", Payload: json.RawMessage(`{}`), ActorID: "user-a"})
+					result, err = NewOperationsStore(db, dialect, delivery, nil, newTestDefinitionStore()).Call(ctx, integrationmodel.ProviderCallRequest{RequestID: "rotation", TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "owned-connection", Operation: "lookup", Payload: json.RawMessage(`{}`), ActorID: "user-a"})
 				case "delivery":
 					ctx = scope("integration.deliveries.accept")
-					result, err = delivery.Accept(ctx, integrationmodel.DeliveryRequest{MessageID: "rotation", WorkspaceID: "workspace-a", ConnectorKey: "crm", ConnectionKey: "owned-connection", Operation: "lookup", Payload: json.RawMessage(`{}`)})
+					result, err = delivery.Accept(ctx, integrationmodel.DeliveryRequest{MessageID: "rotation", TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "owned-connection", Operation: "lookup", Payload: json.RawMessage(`{}`)})
 				case "connection-test":
 					ctx = scope("integration.connections.test")
-					result, err = management.TestConnection(ctx, "workspace-a", "owned-connection", integrationsdk.ConnectionTestRequest{})
+					result, err = management.TestConnection(ctx, "tenant-a", "owned-connection", integrationsdk.ConnectionTestRequest{})
 				}
 				if outcome == "succeeded" && err != nil || !providerSucceeded && !errors.Is(err, refreshFollowupFailure) {
 					t.Fatal("provider outcome was lost", err)
@@ -148,7 +148,7 @@ func TestCredentialRotationPersistsIndependentlyOfProviderOutcome(t *testing.T) 
 				if status != wantStatus {
 					t.Fatal("receipt status does not reflect outcome", status, wantStatus)
 				}
-				values, err := resolver.ResolveSecretReferences(ctx, "workspace-a", refs)
+				values, err := resolver.ResolveSecretReferences(ctx, "tenant-a", refs)
 				want := "rotated-token"
 				if storageFailed || outcome == "writer-unavailable" {
 					want = "original-token"
@@ -156,11 +156,11 @@ func TestCredentialRotationPersistsIndependentlyOfProviderOutcome(t *testing.T) 
 				if err != nil || values["token"] != want || provider.calls != 1 {
 					t.Fatal("rotation was discarded or provider was called again", outcome, err, provider.calls)
 				}
-				if _, err = resolver.ResolveSecretReferences(ctx, "workspace-b", refs); err == nil {
-					t.Fatal("credential leaked to another workspace")
+				if _, err = resolver.ResolveSecretReferences(ctx, "tenant-b", refs); err == nil {
+					t.Fatal("credential leaked to another tenant")
 				}
 				var ciphertext string
-				if err = db.QueryRowContext(ctx, "SELECT ciphertext FROM _integration_secret_materials WHERE workspace_id=? AND secret_key=?", "workspace-a", "owned-token").Scan(&ciphertext); err != nil || strings.Contains(ciphertext, "rotated-token") || strings.Contains(ciphertext, "original-token") {
+				if err = db.QueryRowContext(ctx, "SELECT ciphertext FROM _integration_secret_materials WHERE tenant_id=? AND secret_key=?", "tenant-a", "owned-token").Scan(&ciphertext); err != nil || strings.Contains(ciphertext, "rotated-token") || strings.Contains(ciphertext, "original-token") {
 					t.Fatal("credential material was not encrypted", err)
 				}
 				raw, _ := json.Marshal(result)
@@ -178,25 +178,25 @@ func TestProviderCredentialUpdateRejectsStaleAndRevokedSnapshotsAtomically(t *te
 		crypt := &refreshTestCipher{}
 		resolver := NewSecretResolver(db, dialect, crypt)
 		management := NewManagementStore(db, dialect, crypt, NewDeliveryStore(db, dialect, deliveryTestProviders{&refreshResultProvider{}}, resolver))
-		if _, err := management.UpsertSecret(t.Context(), "workspace-a", "token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
+		if _, err := management.UpsertSecret(t.Context(), "tenant-a", "token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
 			t.Fatal(err)
 		}
 		refs := map[string]string{"token": "secret:token"}
-		first, err := resolver.ResolveSecretReferencesSnapshot(t.Context(), "workspace-a", refs)
+		first, err := resolver.ResolveSecretReferencesSnapshot(t.Context(), "tenant-a", refs)
 		if err != nil {
 			t.Fatal(err)
 		}
-		second, err := resolver.ResolveSecretReferencesSnapshot(t.Context(), "workspace-a", refs)
+		second, err := resolver.ResolveSecretReferencesSnapshot(t.Context(), "tenant-a", refs)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := resolver.ApplySecretUpdatesIfCurrent(t.Context(), "workspace-a", refs, second.Versions, map[string]string{"token": "winner-token"}); err != nil {
+		if err := resolver.ApplySecretUpdatesIfCurrent(t.Context(), "tenant-a", refs, second.Versions, map[string]string{"token": "winner-token"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := resolver.ApplySecretUpdatesIfCurrent(t.Context(), "workspace-a", refs, first.Versions, map[string]string{"token": "late-token"}); !errors.Is(err, errProviderSecretChanged) {
+		if err := resolver.ApplySecretUpdatesIfCurrent(t.Context(), "tenant-a", refs, first.Versions, map[string]string{"token": "late-token"}); !errors.Is(err, errProviderSecretChanged) {
 			t.Fatal("late refresh was not rejected", err)
 		}
-		values, err := resolver.ResolveSecretReferences(t.Context(), "workspace-a", refs)
+		values, err := resolver.ResolveSecretReferences(t.Context(), "tenant-a", refs)
 		if err != nil || values["token"] != "winner-token" {
 			t.Fatal("late refresh overwrote the winner", values, err)
 		}
@@ -208,34 +208,34 @@ func TestProviderCredentialUpdateRejectsStaleAndRevokedSnapshotsAtomically(t *te
 		resolver := NewSecretResolver(db, dialect, crypt)
 		management := NewManagementStore(db, dialect, crypt, NewDeliveryStore(db, dialect, deliveryTestProviders{&refreshResultProvider{}}, resolver))
 		for key, value := range map[string]string{"access": "original-access", "refresh": "original-refresh"} {
-			if _, err := management.UpsertSecret(t.Context(), "workspace-a", key, "user-a", integrationsdk.SecretInput{Kind: "token", Value: value}); err != nil {
+			if _, err := management.UpsertSecret(t.Context(), "tenant-a", key, "user-a", integrationsdk.SecretInput{Kind: "token", Value: value}); err != nil {
 				t.Fatal(err)
 			}
 		}
 		refs := map[string]string{"access_token": "secret:access", "refresh_token": "secret:refresh"}
-		snapshot, err := resolver.ResolveSecretReferencesSnapshot(t.Context(), "workspace-a", refs)
+		snapshot, err := resolver.ResolveSecretReferencesSnapshot(t.Context(), "tenant-a", refs)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := management.TransitionSecret(t.Context(), "workspace-a", "refresh", "revoke", "user-a"); err != nil {
+		if _, err := management.TransitionSecret(t.Context(), "tenant-a", "refresh", "revoke", "user-a"); err != nil {
 			t.Fatal(err)
 		}
-		err = resolver.ApplySecretUpdatesIfCurrent(t.Context(), "workspace-a", refs, snapshot.Versions, map[string]string{"access_token": "late-access", "refresh_token": "late-refresh"})
+		err = resolver.ApplySecretUpdatesIfCurrent(t.Context(), "tenant-a", refs, snapshot.Versions, map[string]string{"access_token": "late-access", "refresh_token": "late-refresh"})
 		if !errors.Is(err, errProviderSecretChanged) {
 			t.Fatal("revoked snapshot was not rejected", err)
 		}
-		access, err := resolver.ResolveSecretReferences(t.Context(), "workspace-a", map[string]string{"access_token": refs["access_token"]})
+		access, err := resolver.ResolveSecretReferences(t.Context(), "tenant-a", map[string]string{"access_token": refs["access_token"]})
 		if err != nil || access["access_token"] != "original-access" {
 			t.Fatal("partial access-token update escaped rollback", access, err)
 		}
-		if _, err := resolver.ResolveSecretReferences(t.Context(), "workspace-a", map[string]string{"refresh_token": refs["refresh_token"]}); err == nil {
+		if _, err := resolver.ResolveSecretReferences(t.Context(), "tenant-a", map[string]string{"refresh_token": refs["refresh_token"]}); err == nil {
 			t.Fatal("revoked refresh token became active again")
 		}
 		var ciphertext string
-		if err := db.QueryRowContext(t.Context(), "SELECT ciphertext FROM _integration_secret_materials WHERE workspace_id=? AND secret_key=?", "workspace-a", "refresh").Scan(&ciphertext); err != nil {
+		if err := db.QueryRowContext(t.Context(), "SELECT ciphertext FROM _integration_secret_materials WHERE tenant_id=? AND secret_key=?", "tenant-a", "refresh").Scan(&ciphertext); err != nil {
 			t.Fatal(err)
 		}
-		plain, err := crypt.DecryptSecretMaterial(t.Context(), "workspace-a", "refresh", ciphertext)
+		plain, err := crypt.DecryptSecretMaterial(t.Context(), "tenant-a", "refresh", ciphertext)
 		if err != nil || plain != "original-refresh" {
 			t.Fatal("revoked material was overwritten", err)
 		}
@@ -248,21 +248,21 @@ func TestProviderCredentialUpdateCompletesAfterCallerCancellation(t *testing.T) 
 	resolver := NewSecretResolver(db, dialect, crypt)
 	delivery := NewDeliveryStore(db, dialect, deliveryTestProviders{&refreshResultProvider{}}, resolver)
 	management := NewManagementStore(db, dialect, crypt, delivery)
-	if _, err := management.UpsertSecret(t.Context(), "workspace-a", "token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
+	if _, err := management.UpsertSecret(t.Context(), "tenant-a", "token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
 		t.Fatal(err)
 	}
 	refs := map[string]string{"token": "secret:token"}
-	snapshot, err := resolver.ResolveSecretReferencesSnapshot(t.Context(), "workspace-a", refs)
+	snapshot, err := resolver.ResolveSecretReferencesSnapshot(t.Context(), "tenant-a", refs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	err = delivery.persistProviderSecretUpdates(canceled, "workspace-a", refs, snapshot.Versions, map[string]string{"token": "rotated-after-cancel"}, context.Canceled)
+	err = delivery.persistProviderSecretUpdates(canceled, "tenant-a", refs, snapshot.Versions, map[string]string{"token": "rotated-after-cancel"}, context.Canceled)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal("caller cancellation was lost", err)
 	}
-	values, err := resolver.ResolveSecretReferences(t.Context(), "workspace-a", refs)
+	values, err := resolver.ResolveSecretReferences(t.Context(), "tenant-a", refs)
 	if err != nil || values["token"] != "rotated-after-cancel" {
 		t.Fatal("completed provider rotation was canceled with the caller", values, err)
 	}
@@ -275,27 +275,27 @@ func TestProviderCallCannotReactivateCredentialRevokedDuringRequest(t *testing.T
 	provider := &refreshResultProvider{succeed: true}
 	delivery := NewDeliveryStore(db, dialect, deliveryTestProviders{provider}, resolver)
 	management := NewManagementStore(db, dialect, crypt, delivery)
-	if _, err := management.UpsertSecret(t.Context(), "workspace-a", "token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
+	if _, err := management.UpsertSecret(t.Context(), "tenant-a", "token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
 		t.Fatal(err)
 	}
 	refs := map[string]string{"token": "secret:token"}
-	if _, err := management.UpsertConnection(t.Context(), "workspace-a", "account", "user-a", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "probe", Status: "active", SecretRefs: refs}); err != nil {
+	if _, err := management.UpsertConnection(t.Context(), "tenant-a", "account", "user-a", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "probe", Status: "active", SecretRefs: refs}); err != nil {
 		t.Fatal(err)
 	}
 	provider.duringCall = func() {
-		if _, err := management.TransitionSecret(t.Context(), "workspace-a", "token", "revoke", "user-a"); err != nil {
+		if _, err := management.TransitionSecret(t.Context(), "tenant-a", "token", "revoke", "user-a"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	result, err := NewOperationsStore(db, dialect, delivery, nil, newTestDefinitionStore()).Call(t.Context(), integrationmodel.ProviderCallRequest{RequestID: "revoke-during-call", WorkspaceID: "workspace-a", ConnectorKey: "crm", ConnectionKey: "account", Operation: "lookup", Payload: json.RawMessage(`{}`), ActorID: "user-a"})
+	result, err := NewOperationsStore(db, dialect, delivery, nil, newTestDefinitionStore()).Call(t.Context(), integrationmodel.ProviderCallRequest{RequestID: "revoke-during-call", TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "account", Operation: "lookup", Payload: json.RawMessage(`{}`), ActorID: "user-a"})
 	if !errors.Is(err, errProviderSecretChanged) || result.Invocation.Status != "failed" || provider.calls != 1 {
 		t.Fatal("late provider result did not retain revocation", result, provider.calls, err)
 	}
-	secret, err := management.getSecret(t.Context(), "workspace-a", "token")
+	secret, err := management.getSecret(t.Context(), "tenant-a", "token")
 	if err != nil || secret.Status != "revoked" {
 		t.Fatal("late refresh reactivated revoked secret", secret, err)
 	}
-	if _, err := resolver.ResolveSecretReferences(t.Context(), "workspace-a", refs); err == nil {
+	if _, err := resolver.ResolveSecretReferences(t.Context(), "tenant-a", refs); err == nil {
 		t.Fatal("revoked secret resolved after late refresh")
 	}
 }
@@ -334,11 +334,11 @@ func TestConcurrentProviderRefreshCannotOverwriteNewerResult(t *testing.T) {
 	provider := &concurrentRefreshProvider{entered: make(chan int, 2), release: [2]chan struct{}{make(chan struct{}), make(chan struct{})}}
 	delivery := NewDeliveryStore(db, dialect, deliveryTestProviders{provider}, resolver)
 	management := NewManagementStore(db, dialect, crypt, delivery)
-	if _, err := management.UpsertSecret(t.Context(), "workspace-a", "token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
+	if _, err := management.UpsertSecret(t.Context(), "tenant-a", "token", "user-a", integrationsdk.SecretInput{Kind: "token", Value: "original-token"}); err != nil {
 		t.Fatal(err)
 	}
 	refs := map[string]string{"token": "secret:token"}
-	if _, err := management.UpsertConnection(t.Context(), "workspace-a", "account", "user-a", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "probe", Status: "active", SecretRefs: refs}); err != nil {
+	if _, err := management.UpsertConnection(t.Context(), "tenant-a", "account", "user-a", integrationsdk.ConnectionInput{ConnectorKey: "crm", ProviderKey: "probe", Status: "active", SecretRefs: refs}); err != nil {
 		t.Fatal(err)
 	}
 	store := NewOperationsStore(db, dialect, delivery, nil, newTestDefinitionStore())
@@ -348,7 +348,7 @@ func TestConcurrentProviderRefreshCannotOverwriteNewerResult(t *testing.T) {
 	}
 	outcomes := make(chan outcome, 2)
 	call := func(id string) {
-		result, err := store.Call(t.Context(), integrationmodel.ProviderCallRequest{RequestID: id, WorkspaceID: "workspace-a", ConnectorKey: "crm", ConnectionKey: "account", Operation: "lookup", Payload: json.RawMessage(`{}`), ActorID: "user-a"})
+		result, err := store.Call(t.Context(), integrationmodel.ProviderCallRequest{RequestID: id, TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "account", Operation: "lookup", Payload: json.RawMessage(`{}`), ActorID: "user-a"})
 		outcomes <- outcome{result: result, err: err}
 	}
 	go call("concurrent-first")
@@ -369,7 +369,7 @@ func TestConcurrentProviderRefreshCannotOverwriteNewerResult(t *testing.T) {
 	if !errors.Is(late.err, errProviderSecretChanged) || late.result.Invocation.Status != "failed" {
 		t.Fatal("late refresh was not rejected", late)
 	}
-	values, err := resolver.ResolveSecretReferences(t.Context(), "workspace-a", refs)
+	values, err := resolver.ResolveSecretReferences(t.Context(), "tenant-a", refs)
 	if err != nil || values["token"] != "winner-token" {
 		t.Fatal("late refresh overwrote newer result", values, err)
 	}

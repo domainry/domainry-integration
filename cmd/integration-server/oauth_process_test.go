@@ -103,7 +103,7 @@ func TestStandaloneOAuthConfigurationAndSessionSurviveProcessRestart(t *testing.
 	}
 	t.Cleanup(stop)
 	start()
-	unauthorized, err := http.Get(baseURL + "/integration/v1/oauth-authorizations/options?workspace_id=w&user_id=u&allow_personal=true")
+	unauthorized, err := http.Get(baseURL + "/integration/v1/oauth-authorizations/options?tenant_id=w&user_id=u&allow_personal=true")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestStandaloneOAuthConfigurationAndSessionSurviveProcessRestart(t *testing.
 	if _, err := admin.UpsertOAuthApplication(t.Context(), "w", "microsoft", "admin", input); err != nil {
 		t.Fatal(err)
 	}
-	subject := integrationsdk.ConnectionAccountSubject{WorkspaceID: "w", UserID: "u", Access: integrationsdk.ConnectionAccountAccess{Personal: true}}
+	subject := integrationsdk.ConnectionAccountSubject{TenantID: "w", UserID: "u", Access: integrationsdk.ConnectionAccountAccess{Personal: true}}
 	auth := binding.(integrationsdk.OAuthAuthorizationsBinding).OAuthAuthorizations()
 	session, err := auth.StartOAuthAuthorization(t.Context(), subject, integrationsdk.OAuthAuthorizationInput{ApplicationKey: "google", Scope: integrationsdk.ConnectionAccountScopePersonal, Scopes: []string{"https://www.googleapis.com/auth/calendar.readonly"}})
 	if err != nil {

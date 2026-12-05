@@ -16,8 +16,8 @@ func (h *handler) registerOperations() {
 	h.mux.HandleFunc("GET /integration/v1/operations/invocations/{id}", h.getInvocation)
 	h.mux.HandleFunc("POST /integration/v1/inbound/webhooks", h.acceptWebhook)
 	h.mux.HandleFunc("POST /integration/v1/inbound/routed-webhooks", h.acceptRoutedWebhook)
-	h.mux.HandleFunc("POST /integration/v1/public/webhooks/{workspaceID}/{connectorKey}/{connectionKey}", h.acceptPublicWebhook)
-	h.mux.HandleFunc("POST /integration/v1/public/routed-webhooks/{workspaceID}/{connectorKey}/{connectionKey}", h.acceptPublicRoutedWebhook)
+	h.mux.HandleFunc("POST /integration/v1/public/webhooks/{tenantID}/{connectorKey}/{connectionKey}", h.acceptPublicWebhook)
+	h.mux.HandleFunc("POST /integration/v1/public/routed-webhooks/{tenantID}/{connectorKey}/{connectionKey}", h.acceptPublicRoutedWebhook)
 	h.mux.HandleFunc("GET /integration/v1/inbound/events", h.listEvents)
 	h.mux.HandleFunc("GET /integration/v1/inbound/events/{id}", h.getEvent)
 	h.mux.HandleFunc("POST /integration/v1/inbound/events/{id}/replay", h.replayEvent)
@@ -44,12 +44,12 @@ func (h *handler) callProvider(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) listInvocations(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	values, err := h.operations.ListInvocations(r.Context(), integrationsdk.InvocationQuery{WorkspaceID: r.URL.Query().Get("workspace_id"), ConnectorKey: r.URL.Query().Get("connector_key"), ConnectionKey: r.URL.Query().Get("connection_key"), Operation: r.URL.Query().Get("operation"), Status: r.URL.Query().Get("status"), CreatedFrom: r.URL.Query().Get("created_from"), Limit: limit})
+	values, err := h.operations.ListInvocations(r.Context(), integrationsdk.InvocationQuery{TenantID: r.URL.Query().Get("tenant_id"), ConnectorKey: r.URL.Query().Get("connector_key"), ConnectionKey: r.URL.Query().Get("connection_key"), Operation: r.URL.Query().Get("operation"), Status: r.URL.Query().Get("status"), CreatedFrom: r.URL.Query().Get("created_from"), Limit: limit})
 	respond(w, map[string]any{"items": values}, err)
 }
 
 func (h *handler) getInvocation(w http.ResponseWriter, r *http.Request) {
-	value, err := h.operations.GetInvocation(r.Context(), r.URL.Query().Get("workspace_id"), r.PathValue("id"))
+	value, err := h.operations.GetInvocation(r.Context(), r.URL.Query().Get("tenant_id"), r.PathValue("id"))
 	respond(w, value, err)
 }
 
@@ -77,7 +77,7 @@ func (h *handler) acceptPublicWebhook(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, http.StatusBadRequest, "integration.invalid_body", err)
 		return
 	}
-	value, err := h.operations.AcceptWebhook(r.Context(), integrationsdk.WebhookRequest{WorkspaceID: r.PathValue("workspaceID"), ConnectorKey: r.PathValue("connectorKey"), ConnectionKey: r.PathValue("connectionKey"), Headers: r.Header.Clone(), Query: r.URL.Query(), Body: body, ReceivedAt: time.Now().UTC()})
+	value, err := h.operations.AcceptWebhook(r.Context(), integrationsdk.WebhookRequest{TenantID: r.PathValue("tenantID"), ConnectorKey: r.PathValue("connectorKey"), ConnectionKey: r.PathValue("connectionKey"), Headers: r.Header.Clone(), Query: r.URL.Query(), Body: body, ReceivedAt: time.Now().UTC()})
 	if err != nil {
 		writeStatus(w, http.StatusUnauthorized, "integration.webhook_rejected", err)
 		return
@@ -98,7 +98,7 @@ func (h *handler) acceptPublicRoutedWebhook(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	value, err := h.routedWebhooks.AcceptRoutedWebhook(r.Context(), integrationsdk.WebhookRequest{
-		WorkspaceID: r.PathValue("workspaceID"), ConnectorKey: r.PathValue("connectorKey"), ConnectionKey: r.PathValue("connectionKey"),
+		TenantID: r.PathValue("tenantID"), ConnectorKey: r.PathValue("connectorKey"), ConnectionKey: r.PathValue("connectionKey"),
 		Headers: r.Header.Clone(), Query: r.URL.Query(), Body: body, ReceivedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -120,16 +120,16 @@ func (h *handler) acceptPublicRoutedWebhook(w http.ResponseWriter, r *http.Reque
 
 func (h *handler) listEvents(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	values, err := h.operations.ListEvents(r.Context(), integrationsdk.EventQuery{WorkspaceID: r.URL.Query().Get("workspace_id"), Provider: r.URL.Query().Get("provider"), EventType: r.URL.Query().Get("event_type"), Status: r.URL.Query().Get("status"), Limit: limit})
+	values, err := h.operations.ListEvents(r.Context(), integrationsdk.EventQuery{TenantID: r.URL.Query().Get("tenant_id"), Provider: r.URL.Query().Get("provider"), EventType: r.URL.Query().Get("event_type"), Status: r.URL.Query().Get("status"), Limit: limit})
 	respond(w, map[string]any{"items": values}, err)
 }
 
 func (h *handler) getEvent(w http.ResponseWriter, r *http.Request) {
-	value, err := h.operations.GetEvent(r.Context(), r.URL.Query().Get("workspace_id"), r.PathValue("id"))
+	value, err := h.operations.GetEvent(r.Context(), r.URL.Query().Get("tenant_id"), r.PathValue("id"))
 	respond(w, value, err)
 }
 
 func (h *handler) replayEvent(w http.ResponseWriter, r *http.Request) {
-	value, err := h.operations.ReplayEvent(r.Context(), r.URL.Query().Get("workspace_id"), r.PathValue("id"))
+	value, err := h.operations.ReplayEvent(r.Context(), r.URL.Query().Get("tenant_id"), r.PathValue("id"))
 	respond(w, value, err)
 }

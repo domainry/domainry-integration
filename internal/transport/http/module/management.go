@@ -60,12 +60,12 @@ func connectionAccountSubject(w http.ResponseWriter, r *http.Request) (integrati
 		return integrationsdk.ConnectionAccountSubject{}, false
 	}
 	scope, scoped := integrationmodel.AccessScopeFromContext(r.Context())
-	if !scoped || scope.WorkspaceID != p.WorkspaceID || scope.ActorID != p.UserID {
+	if !scoped || scope.TenantID != p.TenantID || scope.ActorID != p.UserID {
 		writeError(w, http.StatusForbidden, "backend.integration.permission_denied")
 		return integrationsdk.ConnectionAccountSubject{}, false
 	}
-	personal, workspace := scope.ConnectionAccountAccess()
-	return integrationsdk.ConnectionAccountSubject{WorkspaceID: p.WorkspaceID, UserID: p.UserID, Access: integrationsdk.ConnectionAccountAccess{Personal: personal, Workspace: workspace}}, true
+	personal, tenant := scope.ConnectionAccountAccess()
+	return integrationsdk.ConnectionAccountSubject{TenantID: p.TenantID, UserID: p.UserID, Access: integrationsdk.ConnectionAccountAccess{Personal: personal, Tenant: tenant}}, true
 }
 
 func writeConnectionAccountError(w http.ResponseWriter, err error) {
@@ -154,7 +154,7 @@ func (h *handler) revokeConnectionAccount(w http.ResponseWriter, r *http.Request
 }
 
 func (h *handler) registerConnectionAccount(w http.ResponseWriter, r *http.Request) {
-	workspaceID, actorID, ok := managementPrincipal(w, r)
+	tenantID, actorID, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
@@ -162,7 +162,7 @@ func (h *handler) registerConnectionAccount(w http.ResponseWriter, r *http.Reque
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	value, err := h.accountAdmin.RegisterConnectionAccount(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("connectionKey")), actorID, input)
+	value, err := h.accountAdmin.RegisterConnectionAccount(r.Context(), tenantID, strings.TrimSpace(r.PathValue("connectionKey")), actorID, input)
 	if err != nil {
 		writeConnectionAccountError(w, err)
 		return
@@ -170,13 +170,13 @@ func (h *handler) registerConnectionAccount(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, value)
 }
 
-func managementPrincipal(w http.ResponseWriter, r *http.Request) (workspaceID, actorID string, ok bool) {
+func managementPrincipal(w http.ResponseWriter, r *http.Request) (tenantID, actorID string, ok bool) {
 	p, ok := requestPrincipal(r)
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "auth.principal_required")
 		return "", "", false
 	}
-	return p.WorkspaceID, p.UserID, true
+	return p.TenantID, p.UserID, true
 }
 
 func writeManagementError(w http.ResponseWriter, err error) {
@@ -187,7 +187,7 @@ func writeManagementError(w http.ResponseWriter, err error) {
 }
 
 func (h *handler) integrationCatalog(w http.ResponseWriter, r *http.Request) {
-	workspaceID, _, ok := managementPrincipal(w, r)
+	tenantID, _, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
@@ -196,7 +196,7 @@ func (h *handler) integrationCatalog(w http.ResponseWriter, r *http.Request) {
 		writeManagementError(w, err)
 		return
 	}
-	connections, err := h.management.ListConnections(r.Context(), workspaceID)
+	connections, err := h.management.ListConnections(r.Context(), tenantID)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -214,11 +214,11 @@ func (h *handler) integrationCatalog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) listConnections(w http.ResponseWriter, r *http.Request) {
-	workspaceID, _, ok := managementPrincipal(w, r)
+	tenantID, _, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	values, err := h.management.ListConnections(r.Context(), workspaceID)
+	values, err := h.management.ListConnections(r.Context(), tenantID)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -233,11 +233,11 @@ func connectionHash(value integrationsdk.Connection) string {
 }
 
 func (h *handler) getConnection(w http.ResponseWriter, r *http.Request) {
-	workspaceID, _, ok := managementPrincipal(w, r)
+	tenantID, _, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	value, err := h.management.GetConnection(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("connectionKey")))
+	value, err := h.management.GetConnection(r.Context(), tenantID, strings.TrimSpace(r.PathValue("connectionKey")))
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -270,7 +270,7 @@ func (h *handler) validateConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) upsertConnection(w http.ResponseWriter, r *http.Request) {
-	workspaceID, actorID, ok := managementPrincipal(w, r)
+	tenantID, actorID, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
@@ -278,7 +278,7 @@ func (h *handler) upsertConnection(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	value, err := h.management.UpsertConnection(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("connectionKey")), actorID, input)
+	value, err := h.management.UpsertConnection(r.Context(), tenantID, strings.TrimSpace(r.PathValue("connectionKey")), actorID, input)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -287,11 +287,11 @@ func (h *handler) upsertConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) deleteConnection(w http.ResponseWriter, r *http.Request) {
-	workspaceID, _, ok := managementPrincipal(w, r)
+	tenantID, _, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	if err := h.management.DeleteConnection(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("connectionKey"))); err != nil {
+	if err := h.management.DeleteConnection(r.Context(), tenantID, strings.TrimSpace(r.PathValue("connectionKey"))); err != nil {
 		writeManagementError(w, err)
 		return
 	}
@@ -299,11 +299,11 @@ func (h *handler) deleteConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) disableConnection(w http.ResponseWriter, r *http.Request) {
-	workspaceID, actorID, ok := managementPrincipal(w, r)
+	tenantID, actorID, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	value, err := h.management.SetConnectionStatus(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("connectionKey")), "disabled", actorID)
+	value, err := h.management.SetConnectionStatus(r.Context(), tenantID, strings.TrimSpace(r.PathValue("connectionKey")), "disabled", actorID)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -312,7 +312,7 @@ func (h *handler) disableConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) testConnection(w http.ResponseWriter, r *http.Request) {
-	workspaceID, _, ok := managementPrincipal(w, r)
+	tenantID, _, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
@@ -320,7 +320,7 @@ func (h *handler) testConnection(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	value, err := h.management.TestConnection(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("connectionKey")), input)
+	value, err := h.management.TestConnection(r.Context(), tenantID, strings.TrimSpace(r.PathValue("connectionKey")), input)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -329,11 +329,11 @@ func (h *handler) testConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) listSecrets(w http.ResponseWriter, r *http.Request) {
-	workspaceID, _, ok := managementPrincipal(w, r)
+	tenantID, _, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	values, err := h.management.ListSecrets(r.Context(), workspaceID)
+	values, err := h.management.ListSecrets(r.Context(), tenantID)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -342,7 +342,7 @@ func (h *handler) listSecrets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) upsertSecret(w http.ResponseWriter, r *http.Request) {
-	workspaceID, actorID, ok := managementPrincipal(w, r)
+	tenantID, actorID, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
@@ -350,7 +350,7 @@ func (h *handler) upsertSecret(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	value, err := h.management.UpsertSecret(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("secretKey")), actorID, input)
+	value, err := h.management.UpsertSecret(r.Context(), tenantID, strings.TrimSpace(r.PathValue("secretKey")), actorID, input)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -360,11 +360,11 @@ func (h *handler) upsertSecret(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) transitionSecret(transition string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		workspaceID, actorID, ok := managementPrincipal(w, r)
+		tenantID, actorID, ok := managementPrincipal(w, r)
 		if !ok {
 			return
 		}
-		value, err := h.management.TransitionSecret(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("secretKey")), transition, actorID)
+		value, err := h.management.TransitionSecret(r.Context(), tenantID, strings.TrimSpace(r.PathValue("secretKey")), transition, actorID)
 		if err != nil {
 			writeManagementError(w, err)
 			return
@@ -374,7 +374,7 @@ func (h *handler) transitionSecret(transition string) http.HandlerFunc {
 }
 
 func (h *handler) rotateSecret(w http.ResponseWriter, r *http.Request) {
-	workspaceID, actorID, ok := managementPrincipal(w, r)
+	tenantID, actorID, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
@@ -389,7 +389,7 @@ func (h *handler) rotateSecret(w http.ResponseWriter, r *http.Request) {
 		writeManagementError(w, fmt.Errorf("Integration secret rotation requires atomic owner persistence"))
 		return
 	}
-	value, err := rotator.RotateSecret(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("secretKey")), actorID, input)
+	value, err := rotator.RotateSecret(r.Context(), tenantID, strings.TrimSpace(r.PathValue("secretKey")), actorID, input)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -398,11 +398,11 @@ func (h *handler) rotateSecret(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) listAPIKeys(w http.ResponseWriter, r *http.Request) {
-	workspaceID, _, ok := managementPrincipal(w, r)
+	tenantID, _, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	values, err := h.management.ListAPIKeys(r.Context(), workspaceID)
+	values, err := h.management.ListAPIKeys(r.Context(), tenantID)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -411,7 +411,7 @@ func (h *handler) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
-	workspaceID, actorID, ok := managementPrincipal(w, r)
+	tenantID, actorID, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
@@ -419,7 +419,7 @@ func (h *handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	value, err := h.management.CreateAPIKey(r.Context(), workspaceID, actorID, input)
+	value, err := h.management.CreateAPIKey(r.Context(), tenantID, actorID, input)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -428,11 +428,11 @@ func (h *handler) createAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) disableAPIKey(w http.ResponseWriter, r *http.Request) {
-	workspaceID, actorID, ok := managementPrincipal(w, r)
+	tenantID, actorID, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	value, err := h.management.DisableAPIKey(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("apiKey")), actorID)
+	value, err := h.management.DisableAPIKey(r.Context(), tenantID, strings.TrimSpace(r.PathValue("apiKey")), actorID)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -441,11 +441,11 @@ func (h *handler) disableAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) rotateAPIKey(w http.ResponseWriter, r *http.Request) {
-	workspaceID, actorID, ok := managementPrincipal(w, r)
+	tenantID, actorID, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	value, err := h.management.RotateAPIKey(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("apiKey")), actorID)
+	value, err := h.management.RotateAPIKey(r.Context(), tenantID, strings.TrimSpace(r.PathValue("apiKey")), actorID)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -454,11 +454,11 @@ func (h *handler) rotateAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) listExternalIdentities(w http.ResponseWriter, r *http.Request) {
-	workspaceID, _, ok := managementPrincipal(w, r)
+	tenantID, _, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	values, err := h.management.ListExternalIdentities(r.Context(), workspaceID)
+	values, err := h.management.ListExternalIdentities(r.Context(), tenantID)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -467,7 +467,7 @@ func (h *handler) listExternalIdentities(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *handler) upsertExternalIdentity(w http.ResponseWriter, r *http.Request) {
-	workspaceID, actorID, ok := managementPrincipal(w, r)
+	tenantID, actorID, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
@@ -475,7 +475,7 @@ func (h *handler) upsertExternalIdentity(w http.ResponseWriter, r *http.Request)
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	value, err := h.management.UpsertExternalIdentity(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("identityKey")), actorID, input)
+	value, err := h.management.UpsertExternalIdentity(r.Context(), tenantID, strings.TrimSpace(r.PathValue("identityKey")), actorID, input)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -484,11 +484,11 @@ func (h *handler) upsertExternalIdentity(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *handler) disableExternalIdentity(w http.ResponseWriter, r *http.Request) {
-	workspaceID, actorID, ok := managementPrincipal(w, r)
+	tenantID, actorID, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	value, err := h.management.DisableExternalIdentity(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("identityKey")), actorID)
+	value, err := h.management.DisableExternalIdentity(r.Context(), tenantID, strings.TrimSpace(r.PathValue("identityKey")), actorID)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -497,7 +497,7 @@ func (h *handler) disableExternalIdentity(w http.ResponseWriter, r *http.Request
 }
 
 func (h *handler) resolveExternalIdentity(w http.ResponseWriter, r *http.Request) {
-	workspaceID, _, ok := managementPrincipal(w, r)
+	tenantID, _, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
@@ -508,7 +508,7 @@ func (h *handler) resolveExternalIdentity(w http.ResponseWriter, r *http.Request
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	value, err := h.management.ResolveExternalIdentity(r.Context(), workspaceID, input.Provider, input.ExternalSubject)
+	value, err := h.management.ResolveExternalIdentity(r.Context(), tenantID, input.Provider, input.ExternalSubject)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -517,11 +517,11 @@ func (h *handler) resolveExternalIdentity(w http.ResponseWriter, r *http.Request
 }
 
 func (h *handler) listWebhookSubscriptions(w http.ResponseWriter, r *http.Request) {
-	workspaceID, _, ok := managementPrincipal(w, r)
+	tenantID, _, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	values, err := h.management.ListWebhookSubscriptions(r.Context(), workspaceID)
+	values, err := h.management.ListWebhookSubscriptions(r.Context(), tenantID)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -530,7 +530,7 @@ func (h *handler) listWebhookSubscriptions(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *handler) upsertWebhookSubscription(w http.ResponseWriter, r *http.Request) {
-	workspaceID, actorID, ok := managementPrincipal(w, r)
+	tenantID, actorID, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
@@ -538,7 +538,7 @@ func (h *handler) upsertWebhookSubscription(w http.ResponseWriter, r *http.Reque
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	value, err := h.management.UpsertWebhookSubscription(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("subscriptionKey")), actorID, input)
+	value, err := h.management.UpsertWebhookSubscription(r.Context(), tenantID, strings.TrimSpace(r.PathValue("subscriptionKey")), actorID, input)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -547,11 +547,11 @@ func (h *handler) upsertWebhookSubscription(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *handler) deleteWebhookSubscription(w http.ResponseWriter, r *http.Request) {
-	workspaceID, _, ok := managementPrincipal(w, r)
+	tenantID, _, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	if err := h.management.DeleteWebhookSubscription(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("subscriptionKey"))); err != nil {
+	if err := h.management.DeleteWebhookSubscription(r.Context(), tenantID, strings.TrimSpace(r.PathValue("subscriptionKey"))); err != nil {
 		writeManagementError(w, err)
 		return
 	}
@@ -559,11 +559,11 @@ func (h *handler) deleteWebhookSubscription(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *handler) disableWebhookSubscription(w http.ResponseWriter, r *http.Request) {
-	workspaceID, actorID, ok := managementPrincipal(w, r)
+	tenantID, actorID, ok := managementPrincipal(w, r)
 	if !ok {
 		return
 	}
-	value, err := h.management.DisableWebhookSubscription(r.Context(), workspaceID, strings.TrimSpace(r.PathValue("subscriptionKey")), actorID)
+	value, err := h.management.DisableWebhookSubscription(r.Context(), tenantID, strings.TrimSpace(r.PathValue("subscriptionKey")), actorID)
 	if err != nil {
 		writeManagementError(w, err)
 		return

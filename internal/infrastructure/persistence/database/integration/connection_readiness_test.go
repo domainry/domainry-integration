@@ -38,7 +38,7 @@ func TestConnectionReadinessUsesGrantedScopesAndCurrentCredentialMetadata(t *tes
 			t.Fatalf("safe DTO exposed %s", private)
 		}
 	}
-	connection, err := store.GetConnection(t.Context(), subject.WorkspaceID, key)
+	connection, err := store.GetConnection(t.Context(), subject.TenantID, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,14 +48,14 @@ func TestConnectionReadinessUsesGrantedScopesAndCurrentCredentialMetadata(t *tes
 		{"active", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), "credential_expired"},
 		{"active", time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "configured"},
 	} {
-		if _, err = store.UpsertSecret(t.Context(), subject.WorkspaceID, secretKey, subject.UserID, sdk.SecretInput{Kind: "refresh_token", ExpiresAt: test.expiry}); err != nil {
+		if _, err = store.UpsertSecret(t.Context(), subject.TenantID, secretKey, subject.UserID, sdk.SecretInput{Kind: "refresh_token", ExpiresAt: test.expiry}); err != nil {
 			t.Fatal(err)
 		}
 		transition := "rotate"
 		if test.status == "disabled" {
 			transition = "disable"
 		}
-		if _, err = store.TransitionSecret(t.Context(), subject.WorkspaceID, secretKey, transition, subject.UserID); err != nil {
+		if _, err = store.TransitionSecret(t.Context(), subject.TenantID, secretKey, transition, subject.UserID); err != nil {
 			t.Fatal(err)
 		}
 		value, err := store.GetConnectionAccount(t.Context(), subject, key)
@@ -70,10 +70,10 @@ func TestConnectionReadinessUsesGrantedScopesAndCurrentCredentialMetadata(t *tes
 	earliest := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
 	later := time.Now().Add(4 * time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
 	for key, expiry := range map[string]string{accessKey: earliest, secretKey: later} {
-		if _, err = store.UpsertSecret(t.Context(), subject.WorkspaceID, key, subject.UserID, sdk.SecretInput{Kind: "oauth_token", ExpiresAt: expiry}); err != nil {
+		if _, err = store.UpsertSecret(t.Context(), subject.TenantID, key, subject.UserID, sdk.SecretInput{Kind: "oauth_token", ExpiresAt: expiry}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = store.TransitionSecret(t.Context(), subject.WorkspaceID, key, "rotate", subject.UserID); err != nil {
+		if _, err = store.TransitionSecret(t.Context(), subject.TenantID, key, "rotate", subject.UserID); err != nil {
 			t.Fatal(err)
 		}
 	}

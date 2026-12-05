@@ -67,7 +67,7 @@ func TestProviderStreamHasOneOwnerAndRestartsImmediatelyOnConnectionChange(t *te
 	worker := NewWorkerStore(database, dialect, delivery, nil, "runtime-a")
 	management := NewManagementStore(database, dialect, nil, delivery)
 	management.ConfigureProviderStreamChangeNotifier(worker)
-	if _, err := management.UpsertConnection(t.Context(), "workspace-a", "primary", "admin", integrationsdk.ConnectionInput{ConnectorKey: "chat", ProviderKey: "stream", Name: "Primary one", Status: "active"}); err != nil {
+	if _, err := management.UpsertConnection(t.Context(), "tenant-a", "primary", "admin", integrationsdk.ConnectionInput{ConnectorKey: "chat", ProviderKey: "stream", Name: "Primary one", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	assertProviderRunState(t, database, providerRunKindStream, "messages", "ready", 0)
@@ -80,16 +80,16 @@ func TestProviderStreamHasOneOwnerAndRestartsImmediatelyOnConnectionChange(t *te
 		t.Fatalf("maximum active streams=%d, want 1", maximum)
 	}
 	var status, state string
-	if err := database.QueryRowContext(t.Context(), "SELECT status,payload_json FROM _integration_provider_runs WHERE workspace_id=? AND run_kind=? AND run_key=?", "workspace-a", providerRunKindStream, "messages").Scan(&status, &state); err != nil || status != "running" || state != `{"generation":1}` {
+	if err := database.QueryRowContext(t.Context(), "SELECT status,payload_json FROM _integration_provider_runs WHERE tenant_id=? AND run_kind=? AND run_key=?", "tenant-a", providerRunKindStream, "messages").Scan(&status, &state); err != nil || status != "running" || state != `{"generation":1}` {
 		t.Fatalf("status=%q state=%s err=%v", status, state, err)
 	}
 	var events int
-	if err := database.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM _integration_events WHERE workspace_id=? AND provider=?", "workspace-a", "stream").Scan(&events); err != nil || events != 1 {
+	if err := database.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM _integration_events WHERE tenant_id=? AND provider=?", "tenant-a", "stream").Scan(&events); err != nil || events != 1 {
 		t.Fatalf("events=%d err=%v", events, err)
 	}
 
 	changedAt := time.Now()
-	if _, err := management.UpsertConnection(t.Context(), "workspace-a", "primary", "admin", integrationsdk.ConnectionInput{ConnectorKey: "chat", ProviderKey: "stream", Name: "Primary two", Status: "active"}); err != nil {
+	if _, err := management.UpsertConnection(t.Context(), "tenant-a", "primary", "admin", integrationsdk.ConnectionInput{ConnectorKey: "chat", ProviderKey: "stream", Name: "Primary two", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	awaitStreamGeneration(t, provider.stopped, 1)
@@ -118,14 +118,14 @@ func TestProviderStreamSecretChangeFencesCurrentGeneration(t *testing.T) {
 	provider := &providerStreamTestProvider{started: make(chan int, 1), stopped: make(chan int, 1)}
 	delivery := NewDeliveryStore(database, dialect, deliveryTestProviders{provider: provider}, deliveryTestSecrets{})
 	management := NewManagementStore(database, dialect, transactionTestCipher{}, delivery)
-	if _, err := management.UpsertSecret(t.Context(), "workspace-a", "token", "admin", integrationsdk.SecretInput{Kind: "bearer_token", Value: "first"}); err != nil {
+	if _, err := management.UpsertSecret(t.Context(), "tenant-a", "token", "admin", integrationsdk.SecretInput{Kind: "bearer_token", Value: "first"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := management.UpsertConnection(t.Context(), "workspace-a", "primary", "admin", integrationsdk.ConnectionInput{ConnectorKey: "chat", ProviderKey: "stream", Status: "active", SecretRefs: map[string]string{"token": "secret:token"}}); err != nil {
+	if _, err := management.UpsertConnection(t.Context(), "tenant-a", "primary", "admin", integrationsdk.ConnectionInput{ConnectorKey: "chat", ProviderKey: "stream", Status: "active", SecretRefs: map[string]string{"token": "secret:token"}}); err != nil {
 		t.Fatal(err)
 	}
 	assertProviderRunState(t, database, providerRunKindStream, "messages", "ready", 0)
-	if _, err := management.UpsertSecret(t.Context(), "workspace-a", "token", "admin", integrationsdk.SecretInput{Kind: "bearer_token", Value: "second"}); err != nil {
+	if _, err := management.UpsertSecret(t.Context(), "tenant-a", "token", "admin", integrationsdk.SecretInput{Kind: "bearer_token", Value: "second"}); err != nil {
 		t.Fatal(err)
 	}
 	assertProviderRunState(t, database, providerRunKindStream, "messages", "ready", 1)

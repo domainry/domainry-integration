@@ -12,7 +12,7 @@ against real Google or Microsoft accounts.
 The stricter current steady-state workload is Microsoft 365. One background
 task alternates Inbox and Sent executions and, after both complete, waits the
 default 15-minute reconciliation interval. With one page per folder this is
-eight task executions per account-hour. Google Workspace normally requires one
+eight task executions per account-hour. Google Tenant normally requires one
 Gmail sync per hour plus roughly one watch renewal per day and therefore fits
 inside the Microsoft baseline. Bootstrap pagination, retries and notification
 bursts are additional workload and must consume the reserved headroom or be
@@ -41,27 +41,27 @@ per-process concurrency even though the bounded execution pool supports up to
 
 The Integration global and per-Provider scheduler ceilings are both 20,000
 task admissions per minute. These are internal admission ceilings, not vendor
-API quotas. The per-Workspace ceiling remains 1,000/minute and the
+API quotas. The per-Tenant ceiling remains 1,000/minute and the
 per-Connection ceiling remains 120/minute. At 70% utilization, the Microsoft
-baseline therefore permits 5,250 accounts per Workspace; 100,000 accounts must
-be spread across at least 20 Workspaces. A different tenant distribution or a
+baseline therefore permits 5,250 accounts per Tenant; 100,000 accounts must
+be spread across at least 20 Tenants. A different tenant distribution or a
 higher measured latency requires recalculating the process count rather than
 bypassing the limits.
 
 The worker first claims candidates and their connection leases, then executes
 independent connections in a bounded pool. The durable connection lease still
-prevents two tasks for the same account from running together. Workspace
+prevents two tasks for the same account from running together. Tenant
 round-robin selection, four rate scopes, fencing tokens and retry behavior are
 unchanged.
 
 ## Load acceptance
 
 The opt-in acceptance test creates both 10,000-account and 100,000-account
-file-backed SQLite/WAL datasets across 1,000 Workspaces. Each account has a
+file-backed SQLite/WAL datasets across 1,000 Tenants. Each account has a
 connection, an owner row and a due native state run. For each size it executes:
 
 - 16 concurrent owner-scoped readers and rejects any cross-owner result;
-- four concurrent fair schedulers selecting 500 Workspaces per batch;
+- four concurrent fair schedulers selecting 500 Tenants per batch;
 - one 500-task burst through real candidate selection, four-scope admission,
   connection lease, a 25 ms deterministic Provider, result commit and lease
   release; and

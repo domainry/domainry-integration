@@ -86,11 +86,11 @@ func (f *webReadFixture) open() {
 	adapter := f.binding.(modulehttp.Provider).HTTPAdapters()[0]
 	f.product = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		workspace := "workspace-a"
-		if user == "other-workspace" {
-			workspace = "workspace-b"
+		tenant := "tenant-a"
+		if user == "other-tenant" {
+			tenant = "tenant-b"
 		}
-		p := saasAccountPrincipal(workspace, user, true)
+		p := saasAccountPrincipal(tenant, user, true)
 		if user == "anonymous" {
 			p = identity.Principal{}
 		} else if f.allowRead.Load() && user != "denied" {
@@ -161,7 +161,7 @@ func webReadRequest(id, operation string, input any) sdk.ConnectionAccountReadRe
 	return sdk.ConnectionAccountReadRequest{RequestID: id, Operation: operation, ContractSHA256: web.OperationSHA256(operation), Payload: payload}
 }
 
-func TestWebWorkspaceReadHTTPModuleSaaSAndRestart(t *testing.T) {
+func TestWebTenantReadHTTPModuleSaaSAndRestart(t *testing.T) {
 	for _, mode := range []string{"module", "saas"} {
 		t.Run(mode, func(t *testing.T) {
 			var calls atomic.Int32
@@ -200,10 +200,10 @@ func TestWebWorkspaceReadHTTPModuleSaaSAndRestart(t *testing.T) {
 			t.Cleanup(f.close)
 			f.open()
 			management := func() sdk.Management { return f.binding.(sdk.ManagementBinding).Management() }
-			if _, err := management().UpsertSecret(t.Context(), "workspace-a", "web-token", "administrator", sdk.SecretInput{Kind: "bearer_token", Value: "private-service-token"}); err != nil {
+			if _, err := management().UpsertSecret(t.Context(), "tenant-a", "web-token", "administrator", sdk.SecretInput{Kind: "bearer_token", Value: "private-service-token"}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := management().UpsertConnection(t.Context(), "workspace-a", "public-web", "administrator", sdk.ConnectionInput{ConnectorKey: "web", ProviderKey: "llm_proxy", Status: "active", Name: "公开网页服务", Config: map[string]any{"base_url": upstream.URL, "allowed_source_hosts": []string{"example.com"}}, SecretRefs: map[string]string{"api_token": "secret:web-token"}}); err != nil {
+			if _, err := management().UpsertConnection(t.Context(), "tenant-a", "public-web", "administrator", sdk.ConnectionInput{ConnectorKey: "web", ProviderKey: "llm_proxy", Status: "active", Name: "公开网页服务", Config: map[string]any{"base_url": upstream.URL, "allowed_source_hosts": []string{"example.com"}}, SecretRefs: map[string]string{"api_token": "secret:web-token"}}); err != nil {
 				t.Fatal(err)
 			}
 			search := webReadRequest("search-1", web.SearchOperationKey, web.SearchRequest{Query: "CURRENT-WEB-QUERY 今日消息", Limit: 2})
@@ -212,7 +212,7 @@ func TestWebWorkspaceReadHTTPModuleSaaSAndRestart(t *testing.T) {
 			if calls.Load() != 0 {
 				t.Fatal("unregistered service account dispatched")
 			}
-			account, err := f.binding.(sdk.ConnectionAccountAdministrationBinding).ConnectionAccountAdministration().RegisterConnectionAccount(t.Context(), "workspace-a", "public-web", "administrator", sdk.ConnectionAccountRegistration{Scope: sdk.ConnectionAccountScopeWorkspace})
+			account, err := f.binding.(sdk.ConnectionAccountAdministrationBinding).ConnectionAccountAdministration().RegisterConnectionAccount(t.Context(), "tenant-a", "public-web", "administrator", sdk.ConnectionAccountRegistration{Scope: sdk.ConnectionAccountScopeTenant})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -229,18 +229,18 @@ func TestWebWorkspaceReadHTTPModuleSaaSAndRestart(t *testing.T) {
 				t.Fatal("fabricated OAuth grant", grants, err)
 			}
 			var ciphertext string
-			if err := f.db.QueryRowContext(t.Context(), "SELECT ciphertext FROM _integration_secret_materials WHERE workspace_id='workspace-a' AND secret_key='web-token'").Scan(&ciphertext); err != nil || !strings.HasPrefix(ciphertext, "v1.") || strings.Contains(ciphertext, "private-service") {
+			if err := f.db.QueryRowContext(t.Context(), "SELECT ciphertext FROM _integration_secret_materials WHERE tenant_id='tenant-a' AND secret_key='web-token'").Scan(&ciphertext); err != nil || !strings.HasPrefix(ciphertext, "v1.") || strings.Contains(ciphertext, "private-service") {
 				t.Fatal("service token not encrypted", err)
 			}
 			f.request("anonymous", "POST", path+"/read", search, 401)
 			f.request("denied", "POST", path+"/read", search, 403)
-			f.request("other-workspace", "POST", path+"/read?workspace_id=workspace-a&user_id=reader-a&allow_workspace=true", search, 400)
+			f.request("other-tenant", "POST", path+"/read?tenant_id=tenant-a&user_id=reader-a&allow_tenant=true", search, 400)
 			f.request("reader-a", "GET", "/integration/connections", nil, 403)
 			f.request("reader-a", "POST", path+"/test", map[string]any{}, 400)
 			forged := search
 			forged.ContractSHA256 = strings.Repeat("d", 64)
 			f.request("reader-a", "POST", path+"/read", forged, 400)
-			f.request("reader-a", "POST", path+"/read", map[string]any{"request_id": "forged", "operation": search.Operation, "contract_sha256": search.ContractSHA256, "payload": map[string]any{"query": "x"}, "allow_workspace": true}, 400)
+			f.request("reader-a", "POST", path+"/read", map[string]any{"request_id": "forged", "operation": search.Operation, "contract_sha256": search.ContractSHA256, "payload": map[string]any{"query": "x"}, "allow_tenant": true}, 400)
 			if calls.Load() != 0 {
 				t.Fatal("preflight or unsupported probe dispatched")
 			}
@@ -260,7 +260,7 @@ func TestWebWorkspaceReadHTTPModuleSaaSAndRestart(t *testing.T) {
 			}
 			second := read("reader-b", search)
 			if !second.PayloadAvailable || second.InvocationID == first.InvocationID || calls.Load() != 2 {
-				t.Fatal("workspace readers shared invocation identity")
+				t.Fatal("tenant readers shared invocation identity")
 			}
 			fetch := webReadRequest("fetch-1", web.FetchOperationKey, web.FetchRequest{URL: "https://example.com/news"})
 			pageResult := read("reader-a", fetch)
@@ -285,7 +285,7 @@ func TestWebWorkspaceReadHTTPModuleSaaSAndRestart(t *testing.T) {
 			if calls.Load() != 4 {
 				t.Fatal("fresh read after restart failed")
 			}
-			if _, err := management().TransitionSecret(t.Context(), "workspace-a", "web-token", "disable", "administrator"); err != nil {
+			if _, err := management().TransitionSecret(t.Context(), "tenant-a", "web-token", "disable", "administrator"); err != nil {
 				t.Fatal(err)
 			}
 			f.request("reader-a", "POST", path+"/read-access", fetch.OperationContract(), 400)
@@ -294,7 +294,7 @@ func TestWebWorkspaceReadHTTPModuleSaaSAndRestart(t *testing.T) {
 				t.Fatal("disabled secret dispatched")
 			}
 			expectedToken.Store("private-service-token-rotated")
-			if _, err := management().UpsertSecret(t.Context(), "workspace-a", "web-token", "administrator", sdk.SecretInput{Kind: "bearer_token", Value: "private-service-token-rotated"}); err != nil {
+			if _, err := management().UpsertSecret(t.Context(), "tenant-a", "web-token", "administrator", sdk.SecretInput{Kind: "bearer_token", Value: "private-service-token-rotated"}); err != nil {
 				t.Fatal(err)
 			}
 			fetch.RequestID = "fetch-rotated"
@@ -321,7 +321,7 @@ func TestWebWorkspaceReadHTTPModuleSaaSAndRestart(t *testing.T) {
 			if calls.Load() != 7 {
 				t.Fatal("new request did not execute")
 			}
-			invocations, err := f.binding.(sdk.OperationsBinding).Operations().ListInvocations(t.Context(), sdk.InvocationQuery{WorkspaceID: "workspace-a"})
+			invocations, err := f.binding.(sdk.OperationsBinding).Operations().ListInvocations(t.Context(), sdk.InvocationQuery{TenantID: "tenant-a"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -331,7 +331,7 @@ func TestWebWorkspaceReadHTTPModuleSaaSAndRestart(t *testing.T) {
 					t.Fatal("sensitive content in owner ledger", value)
 				}
 			}
-			if _, err := management().SetConnectionStatus(t.Context(), "workspace-a", "public-web", "inactive", "administrator"); err != nil {
+			if _, err := management().SetConnectionStatus(t.Context(), "tenant-a", "public-web", "inactive", "administrator"); err != nil {
 				t.Fatal(err)
 			}
 			f.request("reader-a", "POST", path+"/read", fetch, 400)
@@ -339,7 +339,7 @@ func TestWebWorkspaceReadHTTPModuleSaaSAndRestart(t *testing.T) {
 				t.Fatal("inactive service account dispatched")
 			}
 			if mode == "saas" {
-				response, err := f.backend.Client().Get(f.backend.URL + "/integration/v1/connection-accounts?workspace_id=workspace-a&user_id=reader-a&allow_workspace=true")
+				response, err := f.backend.Client().Get(f.backend.URL + "/integration/v1/connection-accounts?tenant_id=tenant-a&user_id=reader-a&allow_tenant=true")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -348,7 +348,7 @@ func TestWebWorkspaceReadHTTPModuleSaaSAndRestart(t *testing.T) {
 					t.Fatal("untrusted SaaS subject accepted")
 				}
 			}
-			t.Logf("%s: 7 actual proxy HTTP requests; workspace readers, zero OAuth grants, AES credential persistence/rotation, two restarts, sensitive replay and revoked owner state verified", mode)
+			t.Logf("%s: 7 actual proxy HTTP requests; tenant readers, zero OAuth grants, AES credential persistence/rotation, two restarts, sensitive replay and revoked owner state verified", mode)
 		})
 	}
 }

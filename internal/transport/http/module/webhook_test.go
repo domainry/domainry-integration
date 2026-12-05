@@ -40,8 +40,8 @@ func (*webhookOperationsStub) ReplayEvent(context.Context, string, string) (inte
 func TestWebhookReturnsProviderCompatibleSuccessStatus(t *testing.T) {
 	operations := &webhookOperationsStub{}
 	h := &handler{operations: operations}
-	request := httptest.NewRequest(http.MethodPost, "/integration/webhooks/workspace-a/payment/wechat_payment", strings.NewReader(`{"id":"notification-1"}`))
-	request.SetPathValue("workspaceID", "workspace-a")
+	request := httptest.NewRequest(http.MethodPost, "/integration/webhooks/tenant-a/payment/wechat_payment", strings.NewReader(`{"id":"notification-1"}`))
+	request.SetPathValue("tenantID", "tenant-a")
 	request.SetPathValue("connectorKey", "payment")
 	request.SetPathValue("connectionKey", "wechat_payment")
 	recorder := httptest.NewRecorder()
@@ -51,7 +51,7 @@ func TestWebhookReturnsProviderCompatibleSuccessStatus(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("webhook status = %d, want %d", recorder.Code, http.StatusOK)
 	}
-	if operations.received.WorkspaceID != "workspace-a" || operations.received.ConnectorKey != "payment" || operations.received.ConnectionKey != "wechat_payment" {
+	if operations.received.TenantID != "tenant-a" || operations.received.ConnectorKey != "payment" || operations.received.ConnectionKey != "wechat_payment" {
 		t.Fatalf("webhook route identity = %#v", operations.received)
 	}
 	if string(operations.received.Body) != `{"id":"notification-1"}` || !strings.Contains(recorder.Body.String(), `"status":"ignored"`) {

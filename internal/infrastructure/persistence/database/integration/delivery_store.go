@@ -62,10 +62,10 @@ func NewDeliveryStoreWithSubjectLifecycle(database modulehost.Database, dialect 
 }
 
 type deliveryConnection struct {
-	Key, WorkspaceID, ConnectorKey, ProviderKey, Status string
-	UpdatedAt                                           string
-	Config                                              map[string]any
-	SecretRefs                                          map[string]string
+	Key, TenantID, ConnectorKey, ProviderKey, Status string
+	UpdatedAt                                        string
+	Config                                           map[string]any
+	SecretRefs                                       map[string]string
 }
 
 func (s *DeliveryStore) Accept(ctx context.Context, request integrationmodel.DeliveryRequest) (integrationmodel.DeliveryReceipt, error) {
@@ -90,13 +90,13 @@ func (s *DeliveryStore) Accept(ctx context.Context, request integrationmodel.Del
 	if !ok {
 		return integrationmodel.DeliveryReceipt{}, fmt.Errorf("Integration provider %s/%s does not implement operation %s", connection.ConnectorKey, connection.ProviderKey, request.Operation)
 	}
-	resolvedSecrets, err := s.resolveProviderSecrets(ctx, request.WorkspaceID, connection.SecretRefs)
+	resolvedSecrets, err := s.resolveProviderSecrets(ctx, request.TenantID, connection.SecretRefs)
 	if err != nil {
 		return integrationmodel.DeliveryReceipt{}, err
 	}
 	providerPayload := request.Payload
 	if request.ConnectorKey == "notification" && request.Operation == "send" {
-		providerPayload, err = s.hydrateWebPushPayload(ctx, request.WorkspaceID, request.Payload)
+		providerPayload, err = s.hydrateWebPushPayload(ctx, request.TenantID, request.Payload)
 		if err != nil {
 			return integrationmodel.DeliveryReceipt{}, err
 		}
@@ -108,15 +108,15 @@ func (s *DeliveryStore) Accept(ctx context.Context, request integrationmodel.Del
 		ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, OperationKey: request.Operation,
 		ContractSHA256: operation.ContractSHA256, Mode: operation.Mode, Payload: providerPayload,
 		RequestRef: request.MessageID, Delivery: true, Secrets: resolvedSecrets.Values,
-		Connection: connector.Connection{Key: connection.Key, WorkspaceID: connection.WorkspaceID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs},
-		Principal:  connector.Principal{WorkspaceID: request.WorkspaceID, RequestID: request.MessageID, IsAuthenticated: true},
+		Connection: connector.Connection{Key: connection.Key, TenantID: connection.TenantID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs},
+		Principal:  connector.Principal{TenantID: request.TenantID, RequestID: request.MessageID, IsAuthenticated: true},
 	})
-	callErr = s.persistProviderSecretUpdates(ctx, request.WorkspaceID, connection.SecretRefs, resolvedSecrets.Versions, result.SecretUpdates, callErr)
+	callErr = s.persistProviderSecretUpdates(ctx, request.TenantID, connection.SecretRefs, resolvedSecrets.Versions, result.SecretUpdates, callErr)
 	status, errorText := "succeeded", ""
 	if callErr != nil {
 		status, errorText = "failed", callErr.Error()
 	}
-	if err := s.finishInvocationWithProviderError(ctx, request.WorkspaceID, id, status, result.ResponseRef, errorText, callErr); err != nil {
+	if err := s.finishInvocationWithProviderError(ctx, request.TenantID, id, status, result.ResponseRef, errorText, callErr); err != nil {
 		return integrationmodel.DeliveryReceipt{}, err
 	}
 	receipt := integrationmodel.DeliveryReceipt{MessageID: request.MessageID, InvocationID: id, Status: status, ResultRef: result.ResponseRef}
@@ -127,7 +127,7 @@ func (s *DeliveryStore) Accept(ctx context.Context, request integrationmodel.Del
 	return receipt, nil
 }
 
-func (s *DeliveryStore) hydrateWebPushPayload(ctx context.Context, workspaceID string, payload json.RawMessage) (json.RawMessage, error) {
+func (s *DeliveryStore) hydrateWebPushPayload(ctx context.Context, tenantID string, payload json.RawMessage) (json.RawMessage, error) {
 	if s.webPush == nil {
 		return nil, fmt.Errorf("Integration Web Push subscription store is unavailable")
 	}
@@ -136,7 +136,7 @@ func (s *DeliveryStore) hydrateWebPushPayload(ctx context.Context, workspaceID s
 		return nil, fmt.Errorf("decode Web Push delivery payload: %w", err)
 	}
 	id := strings.TrimSpace(fmt.Sprint(value["subscription_id"]))
-	material, found, err := s.webPush.material(ctx, workspaceID, id)
+	material, found, err := s.webPush.material(ctx, tenantID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -176,11 +176,11 @@ func (s *DeliveryStore) Query(ctx context.Context, messageID string) (integratio
 }
 
 func (s *DeliveryStore) connection(ctx context.Context, request integrationmodel.DeliveryRequest) (deliveryConnection, error) {
-	predicates := []query.Predicate{query.Equal("workspace_id", request.WorkspaceID), query.Equal("connector_key", request.ConnectorKey), query.Equal("status", "active")}
+	predicates := []query.Predicate{query.Equal("tenant_id", request.TenantID), query.Equal("connector_key", request.ConnectorKey), query.Equal("status", "active")}
 	if request.ConnectionKey != "" {
 		predicates = append(predicates, query.Equal("connection_key", request.ConnectionKey))
 	}
-	queryValue, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("connection_key", "workspace_id", "connector_key", "provider_key", "status", "config_json", "secret_refs_json", "updated_at").Where(query.And(predicates...)).OrderBy(query.Ascending("connection_key")).Limit(2).Build()
+	queryValue, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("connection_key", "tenant_id", "connector_key", "provider_key", "status", "config_json", "secret_refs_json", "updated_at").Where(query.And(predicates...)).OrderBy(query.Ascending("connection_key")).Limit(2).Build()
 	if err != nil {
 		return deliveryConnection{}, err
 	}
@@ -194,7 +194,7 @@ func (s *DeliveryStore) connection(ctx context.Context, request integrationmodel
 		var value deliveryConnection
 		var configJSON, refsJSON string
 		var updatedAt int64
-		if err := rows.Scan(&value.Key, &value.WorkspaceID, &value.ConnectorKey, &value.ProviderKey, &value.Status, &configJSON, &refsJSON, &updatedAt); err != nil {
+		if err := rows.Scan(&value.Key, &value.TenantID, &value.ConnectorKey, &value.ProviderKey, &value.Status, &configJSON, &refsJSON, &updatedAt); err != nil {
 			return deliveryConnection{}, err
 		}
 		value.UpdatedAt = timestampString(updatedAt)
@@ -221,7 +221,7 @@ func (s *DeliveryStore) prepareInvocation(ctx context.Context, id string, reques
 }
 
 func (s *DeliveryStore) prepareInvocationWithMetadata(ctx context.Context, id string, request integrationmodel.DeliveryRequest, connection deliveryConnection, metadataValue map[string]any) error {
-	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, request.WorkspaceID, subjectFenceReference{"connection", "", connection.Key}, subjectFenceReference{"message", "", request.MessageID}, subjectFenceReference{"row", "_integration_invocations", id}); err != nil {
+	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, request.TenantID, subjectFenceReference{"connection", "", connection.Key}, subjectFenceReference{"message", "", request.MessageID}, subjectFenceReference{"row", "_integration_invocations", id}); err != nil {
 		return err
 	}
 	now := time.Now().UTC().UnixMilli()
@@ -233,7 +233,7 @@ func (s *DeliveryStore) prepareInvocationWithMetadata(ctx context.Context, id st
 	var current string
 	err = s.database.QueryRowContext(ctx, lookup, lookupArgs...).Scan(&current)
 	if err == nil {
-		update, args, buildErr := query.NewUpdateBuilder(s.dialect, "_integration_invocations").Set("status", "running").Set("error", nil).Set("metadata_json", string(metadata)).Set("updated_at", now).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, request.WorkspaceID, "_integration_invocations", id), query.Equal("invocation_id", id))).Build()
+		update, args, buildErr := query.NewUpdateBuilder(s.dialect, "_integration_invocations").Set("status", "running").Set("error", nil).Set("metadata_json", string(metadata)).Set("updated_at", now).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, request.TenantID, "_integration_invocations", id), query.Equal("invocation_id", id))).Build()
 		if buildErr != nil {
 			return buildErr
 		}
@@ -259,11 +259,11 @@ func (s *DeliveryStore) prepareInvocationWithMetadata(ctx context.Context, id st
 // insertInvocation claims one identity with a unique primary-key insert. The
 // synchronous sensitive-call path must not use the delivery retry transition.
 func (s *DeliveryStore) insertInvocation(ctx context.Context, id string, request integrationmodel.DeliveryRequest, connection deliveryConnection, metadata []byte) error {
-	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, request.WorkspaceID, subjectFenceReference{"connection", "", connection.Key}, subjectFenceReference{"message", "", request.MessageID}, subjectFenceReference{"row", "_integration_invocations", id}); err != nil {
+	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, request.TenantID, subjectFenceReference{"connection", "", connection.Key}, subjectFenceReference{"message", "", request.MessageID}, subjectFenceReference{"row", "_integration_invocations", id}); err != nil {
 		return err
 	}
 	now := time.Now().UTC().UnixMilli()
-	queryValue, args, err := query.NewInsertBuilder(s.dialect, "_integration_invocations").Columns("invocation_id", "workspace_id", "connector_key", "provider_key", "connection_key", "operation", "status", "duration_ms", "request_ref", "response_ref", "error", "event_id", "object_key", "record_id", "workflow_execution_id", "metadata_json", "created_at", "updated_at").Values(id, request.WorkspaceID, request.ConnectorKey, connection.ProviderKey, connection.Key, request.Operation, "running", int64(0), request.MessageID, nil, nil, nil, nil, nil, nil, string(metadata), now, now).Build()
+	queryValue, args, err := query.NewInsertBuilder(s.dialect, "_integration_invocations").Columns("invocation_id", "tenant_id", "connector_key", "provider_key", "connection_key", "operation", "status", "duration_ms", "request_ref", "response_ref", "error", "event_id", "object_key", "record_id", "workflow_execution_id", "metadata_json", "created_at", "updated_at").Values(id, request.TenantID, request.ConnectorKey, connection.ProviderKey, connection.Key, request.Operation, "running", int64(0), request.MessageID, nil, nil, nil, nil, nil, nil, string(metadata), now, now).Build()
 	if err != nil {
 		return err
 	}
@@ -281,13 +281,13 @@ func (s *DeliveryStore) insertInvocation(ctx context.Context, id string, request
 	return nil
 }
 
-func (s *DeliveryStore) finishInvocation(ctx context.Context, workspaceID, id, status, responseRef, errorText string) error {
-	return s.finishInvocationWithProviderError(ctx, workspaceID, id, status, responseRef, errorText, nil)
+func (s *DeliveryStore) finishInvocation(ctx context.Context, tenantID, id, status, responseRef, errorText string) error {
+	return s.finishInvocationWithProviderError(ctx, tenantID, id, status, responseRef, errorText, nil)
 }
 
-func (s *DeliveryStore) finishInvocationWithProviderError(ctx context.Context, workspaceID, id, status, responseRef, errorText string, callErr error) error {
+func (s *DeliveryStore) finishInvocationWithProviderError(ctx context.Context, tenantID, id, status, responseRef, errorText string, callErr error) error {
 	completedAt := time.Now().UTC()
-	queryValue, args, err := query.NewUpdateBuilder(s.dialect, "_integration_invocations").Set("status", string(status)).Set("response_ref", responseRef).Set("error", errorText).Set("updated_at", completedAt.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, workspaceID, "_integration_invocations", id), query.Equal("invocation_id", id))).Build()
+	queryValue, args, err := query.NewUpdateBuilder(s.dialect, "_integration_invocations").Set("status", string(status)).Set("response_ref", responseRef).Set("error", errorText).Set("updated_at", completedAt.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, tenantID, "_integration_invocations", id), query.Equal("invocation_id", id))).Build()
 	if err != nil {
 		return err
 	}

@@ -26,7 +26,7 @@ func TestMySQLCompositeIndexesUseBoundedColumns(t *testing.T) {
 		"`route_kind` VARCHAR(32) NOT NULL",
 		"`route_hash` VARCHAR(64) NOT NULL",
 		"idx_integration_provider_run_due",
-		"idx_integration_provider_run_workspace_due",
+		"idx_integration_provider_run_tenant_due",
 		"idx_integration_provider_run_trace",
 		"`published_at` BIGINT NOT NULL DEFAULT 0",
 		"idx_integration_provider_inbox_status",
@@ -42,7 +42,7 @@ func TestMySQLCompositeIndexesUseBoundedColumns(t *testing.T) {
 			continue
 		}
 		if !strings.Contains(statement, "`status` VARCHAR(32) NOT NULL") {
-			t.Fatalf("provider run status is too wide for the workspace/due composite index: %s", statement)
+			t.Fatalf("provider run status is too wide for the tenant/due composite index: %s", statement)
 		}
 		return
 	}

@@ -111,8 +111,8 @@ func TestOperationsStoreOwnsCallWebhookMappingAndRuntimeReceipt(t *testing.T) {
 		}
 	}
 	insert, args, err := query.NewInsertBuilder(dialect, "_integration_connections").
-		Columns("connection_key", "workspace_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
-		Values("primary", "workspace-a", "crm", "probe", "Primary", "active", `{}`, `{"token":"secret:token"}`, "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z")).Build()
+		Columns("connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
+		Values("primary", "tenant-a", "crm", "probe", "Primary", "active", `{}`, `{"token":"secret:token"}`, "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z")).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestOperationsStoreOwnsCallWebhookMappingAndRuntimeReceipt(t *testing.T) {
 	store := NewOperationsStore(database, dialect, delivery, trigger, definitions)
 	requirements := NewRequirementsStore(database, dialect, providers, definitions)
 	if err := requirements.SynchronizeEventMappings(t.Context(), []integrationmodel.EventMappingRequirement{{
-		Key: "contact-change", WorkspaceID: "workspace-a", Provider: "probe", ConnectionKey: "primary",
+		Key: "contact-change", TenantID: "tenant-a", Provider: "probe", ConnectionKey: "primary",
 		EventType: "contact.changed", CommandPrefix: "contact.", TargetType: "action", ObjectKey: "contact",
 		RecordIDPath: "contact.id", ActionKey: "sync", ActionInput: map[string]string{"name": "contact.name"},
 		EventFields: []integrationmodel.EventFieldRequirement{{Path: "contact.id", Type: "text", Required: true}, {Path: "contact.name", Type: "text"}, {Path: "command", Type: "text"}},
@@ -137,7 +137,7 @@ func TestOperationsStoreOwnsCallWebhookMappingAndRuntimeReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	call := integrationmodel.ProviderCallRequest{RequestID: "request-1", WorkspaceID: "workspace-a", ConnectorKey: "crm", ConnectionKey: "primary", Operation: "lookup", Payload: json.RawMessage(`{"id":"contact-1"}`)}
+	call := integrationmodel.ProviderCallRequest{RequestID: "request-1", TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "primary", Operation: "lookup", Payload: json.RawMessage(`{"id":"contact-1"}`)}
 	for attempt := 0; attempt < 2; attempt++ {
 		result, err := store.Call(t.Context(), call)
 		if err != nil || result.Invocation.Status != "succeeded" || string(result.Response) != `{"found":true}` {
@@ -147,16 +147,16 @@ func TestOperationsStoreOwnsCallWebhookMappingAndRuntimeReceipt(t *testing.T) {
 	if provider.calls != 1 {
 		t.Fatalf("provider calls=%d, want 1", provider.calls)
 	}
-	recent, err := store.ListInvocations(t.Context(), integrationmodel.InvocationQuery{WorkspaceID: "workspace-a", CreatedFrom: "2000-01-01T00:00:00Z", Limit: 10})
+	recent, err := store.ListInvocations(t.Context(), integrationmodel.InvocationQuery{TenantID: "tenant-a", CreatedFrom: "2000-01-01T00:00:00Z", Limit: 10})
 	if err != nil || len(recent) != 1 {
 		t.Fatalf("recent invocations=%#v err=%v", recent, err)
 	}
-	future, err := store.ListInvocations(t.Context(), integrationmodel.InvocationQuery{WorkspaceID: "workspace-a", CreatedFrom: "2100-01-01T00:00:00Z", Limit: 10})
+	future, err := store.ListInvocations(t.Context(), integrationmodel.InvocationQuery{TenantID: "tenant-a", CreatedFrom: "2100-01-01T00:00:00Z", Limit: 10})
 	if err != nil || len(future) != 0 {
 		t.Fatalf("future invocations=%#v err=%v", future, err)
 	}
 
-	webhook := integrationmodel.WebhookRequest{WorkspaceID: "workspace-a", ConnectorKey: "crm", ConnectionKey: "primary", Body: []byte(`{}`), ReceivedAt: time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC)}
+	webhook := integrationmodel.WebhookRequest{TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "primary", Body: []byte(`{}`), ReceivedAt: time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC)}
 	for attempt := 0; attempt < 2; attempt++ {
 		receipt, err := store.AcceptWebhook(t.Context(), webhook)
 		if err != nil || receipt.Event.Status != "received" || receipt.Event.Execution != nil {
@@ -173,13 +173,13 @@ func TestOperationsStoreOwnsCallWebhookMappingAndRuntimeReceipt(t *testing.T) {
 	if trigger.calls != 1 {
 		t.Fatalf("trigger calls=%d, want 1", trigger.calls)
 	}
-	expectedEventID, _ := entityid.Derive("intevt", "integration.webhook-event", "workspace-a", "probe", "external-event-1")
-	event, err := store.GetEvent(t.Context(), "workspace-a", expectedEventID)
+	expectedEventID, _ := entityid.Derive("intevt", "integration.webhook-event", "tenant-a", "probe", "external-event-1")
+	event, err := store.GetEvent(t.Context(), "tenant-a", expectedEventID)
 	if err != nil || event.Status != "processed" || event.Execution == nil || event.Execution.ExecutionID != "action-1" {
 		t.Fatalf("event=%#v err=%v", event, err)
 	}
 	var executionJSON string
-	if err := database.QueryRowContext(t.Context(), `SELECT execution_json FROM _integration_events WHERE workspace_id=? LIMIT 1`, "workspace-a").Scan(&executionJSON); err != nil || !strings.Contains(executionJSON, `"completed_at":1788134400000`) {
+	if err := database.QueryRowContext(t.Context(), `SELECT execution_json FROM _integration_events WHERE tenant_id=? LIMIT 1`, "tenant-a").Scan(&executionJSON); err != nil || !strings.Contains(executionJSON, `"completed_at":1788134400000`) {
 		t.Fatalf("execution receipt must store completed_at as Unix milliseconds: json=%s err=%v", executionJSON, err)
 	}
 	if trigger.request.Target.ObjectKey != "contact" || trigger.request.Target.RecordID != "contact-1" || trigger.request.Target.ActionKey != "sync" || trigger.request.Target.Input["name"] != "Ada" || trigger.request.Target.Input["source"] != "webhook" {
@@ -213,16 +213,16 @@ func TestOperationsStoreMapsVerifiedEventToFiniteAgentTargetAndCurrentIdentity(t
 		}
 	}
 	insert, args, err := query.NewInsertBuilder(dialect, "_integration_connections").
-		Columns("connection_key", "workspace_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
-		Values("primary", "workspace-a", "crm", "probe", "Primary", "active", `{}`, `{"token":"secret:token"}`, "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z")).Build()
+		Columns("connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
+		Values("primary", "tenant-a", "crm", "probe", "Primary", "active", `{}`, `{"token":"secret:token"}`, "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z")).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = database.ExecContext(t.Context(), insert, args...); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = database.ExecContext(t.Context(), `INSERT INTO _integration_external_identities (identity_key,workspace_id,provider,external_subject,external_subject_type,external_name,external_organization,external_department,external_group,external_bot_id,actor_id,role_key,status,last_resolved_at,created_by,created_at,updated_at,disabled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		"contact-1", "workspace-a", "probe", "contact-1", "user", "Ada", "", "", "", "", "user-7", "support", "active", int64(0), "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z"), int64(0)); err != nil {
+	if _, err = database.ExecContext(t.Context(), `INSERT INTO _integration_external_identities (identity_key,tenant_id,provider,external_subject,external_subject_type,external_name,external_organization,external_department,external_group,external_bot_id,actor_id,role_key,status,last_resolved_at,created_by,created_at,updated_at,disabled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		"contact-1", "tenant-a", "probe", "contact-1", "user", "Ada", "", "", "", "", "user-7", "support", "active", int64(0), "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z"), int64(0)); err != nil {
 		t.Fatal(err)
 	}
 	provider := &operationsTestProvider{}
@@ -233,7 +233,7 @@ func TestOperationsStoreMapsVerifiedEventToFiniteAgentTargetAndCurrentIdentity(t
 	store := NewOperationsStore(database, dialect, delivery, trigger, definitions)
 	requirements := NewRequirementsStore(database, dialect, providers, definitions)
 	if err = requirements.SynchronizeEventMappings(t.Context(), []integrationmodel.EventMappingRequirement{{
-		Key: "contact-agent", WorkspaceID: "workspace-a", Provider: "probe", ConnectionKey: "primary", EventType: "contact.changed", TargetType: "agent_task",
+		Key: "contact-agent", TenantID: "tenant-a", Provider: "probe", ConnectionKey: "primary", EventType: "contact.changed", TargetType: "agent_task",
 		AgentID: "support-agent", ConversationID: "conversation-support", AgentTaskMode: "start", AgentInput: map[string]string{"customer_name": "contact.name"},
 		EventFields:      []integrationmodel.EventFieldRequirement{{Path: "contact.id", Type: "text", Required: true}, {Path: "contact.name", Type: "text"}},
 		ExternalIdentity: integrationmodel.ExternalIdentityMappingRequirement{Provider: "probe", SubjectPath: "contact.id", OnUnmapped: "error"},
@@ -241,7 +241,7 @@ func TestOperationsStoreMapsVerifiedEventToFiniteAgentTargetAndCurrentIdentity(t
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	webhook := integrationmodel.WebhookRequest{WorkspaceID: "workspace-a", ConnectorKey: "crm", ConnectionKey: "primary", Body: []byte(`{}`), ReceivedAt: time.Date(2026, 9, 16, 9, 30, 0, 0, time.UTC)}
+	webhook := integrationmodel.WebhookRequest{TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "primary", Body: []byte(`{}`), ReceivedAt: time.Date(2026, 9, 16, 9, 30, 0, 0, time.UTC)}
 	receipt, err := store.AcceptWebhook(t.Context(), webhook)
 	if err != nil || receipt.Event.Status != "received" || trigger.calls != 0 {
 		t.Fatalf("receipt=%+v trigger=%+v err=%v", receipt, trigger, err)
@@ -277,8 +277,8 @@ func TestOperationsStoreMapsVerifiedEventToFiniteAutomationAndCurrentOwner(t *te
 		}
 	}
 	insert, args, err := query.NewInsertBuilder(dialect, "_integration_connections").
-		Columns("connection_key", "workspace_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
-		Values("primary", "workspace-a", "crm", "probe", "Primary", "active", `{}`, `{"token":"secret:token"}`, "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z")).Build()
+		Columns("connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
+		Values("primary", "tenant-a", "crm", "probe", "Primary", "active", `{}`, `{"token":"secret:token"}`, "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z")).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,13 +293,13 @@ func TestOperationsStoreMapsVerifiedEventToFiniteAutomationAndCurrentOwner(t *te
 	store := NewOperationsStore(database, dialect, delivery, trigger, definitions)
 	requirements := NewRequirementsStore(database, dialect, providers, definitions)
 	if err = requirements.SynchronizeEventMappings(t.Context(), []integrationmodel.EventMappingRequirement{{
-		Key: "contact-automation", WorkspaceID: "workspace-a", Provider: "probe", ConnectionKey: "primary", EventType: "contact.changed", TargetType: "automation",
+		Key: "contact-automation", TenantID: "tenant-a", Provider: "probe", ConnectionKey: "primary", EventType: "contact.changed", TargetType: "automation",
 		AutomationRuleKey: "contact.webhook", AutomationInput: map[string]string{"contact_name": "contact.name"},
 		EventFields: []integrationmodel.EventFieldRequirement{{Path: "contact.name", Type: "text"}}, Payload: map[string]any{"source": "webhook"}, Enabled: true,
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	webhook := integrationmodel.WebhookRequest{WorkspaceID: "workspace-a", ConnectorKey: "crm", ConnectionKey: "primary", Body: []byte(`{}`), ReceivedAt: time.Date(2026, 9, 17, 8, 0, 0, 0, time.UTC)}
+	webhook := integrationmodel.WebhookRequest{TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "primary", Body: []byte(`{}`), ReceivedAt: time.Date(2026, 9, 17, 8, 0, 0, 0, time.UTC)}
 	receipt, err := store.AcceptWebhook(t.Context(), webhook)
 	if err != nil || receipt.Event.Status != "received" || trigger.calls != 0 {
 		t.Fatalf("receipt=%+v trigger=%+v err=%v", receipt, trigger, err)
@@ -337,8 +337,8 @@ func TestOperationsStoreSensitiveCallNeverPersistsPlaintext(t *testing.T) {
 		}
 	}
 	insert, args, err := query.NewInsertBuilder(dialect, "_integration_connections").
-		Columns("connection_key", "workspace_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
-		Values("primary", "workspace-a", "crm", "probe", "Primary", "active", `{}`, `{"token":"secret:token"}`, "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z")).Build()
+		Columns("connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
+		Values("primary", "tenant-a", "crm", "probe", "Primary", "active", `{}`, `{"token":"secret:token"}`, "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z")).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,7 @@ func TestOperationsStoreSensitiveCallNeverPersistsPlaintext(t *testing.T) {
 	delivery := NewDeliveryStore(database, dialect, deliveryTestProviders{provider: provider}, deliveryTestSecrets{})
 	store := NewOperationsStore(database, dialect, delivery, nil, newTestDefinitionStore())
 	request := integrationmodel.ProviderCallRequest{
-		RequestID: "otp-1", WorkspaceID: "workspace-a", ConnectorKey: "crm", ConnectionKey: "primary", Operation: "lookup",
+		RequestID: "otp-1", TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "primary", Operation: "lookup",
 		Payload: json.RawMessage(`{"pin":"917204","destination":"+15555550123"}`), PersistenceMode: integrationmodel.ProviderCallPersistenceSensitive, MaskedDestination: "+1*******0123",
 	}
 	result, err := store.Call(t.Context(), request)
@@ -405,7 +405,7 @@ func TestLocalWorkersPersistProviderStateBeforeDispatchingEvent(t *testing.T) {
 			}
 		}
 	}
-	insert, args, err := query.NewInsertBuilder(dialect, "_integration_connections").Columns("connection_key", "workspace_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").Values("primary", "workspace-a", "crm", "background", "Primary", "active", `{}`, `{}`, "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z")).Build()
+	insert, args, err := query.NewInsertBuilder(dialect, "_integration_connections").Columns("connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").Values("primary", "tenant-a", "crm", "background", "Primary", "active", `{}`, `{}`, "admin", timestampMillis("2026-01-01T00:00:00Z"), timestampMillis("2026-01-01T00:00:00Z")).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +419,7 @@ func TestLocalWorkersPersistProviderStateBeforeDispatchingEvent(t *testing.T) {
 	definitions := newTestDefinitionStore()
 	operations := NewOperationsStore(database, dialect, delivery, trigger, definitions)
 	requirements := NewRequirementsStore(database, dialect, providers, definitions)
-	if err := requirements.SynchronizeEventMappings(t.Context(), []integrationmodel.EventMappingRequirement{{Key: "contact-change", WorkspaceID: "workspace-a", Provider: "background", EventType: "contact.changed", TargetType: "action", ObjectKey: "contact", RecordIDPath: "contact.id", ActionKey: "sync", EventFields: []integrationmodel.EventFieldRequirement{{Path: "contact.id", Type: "text", Required: true}}, Enabled: true}}); err != nil {
+	if err := requirements.SynchronizeEventMappings(t.Context(), []integrationmodel.EventMappingRequirement{{Key: "contact-change", TenantID: "tenant-a", Provider: "background", EventType: "contact.changed", TargetType: "action", ObjectKey: "contact", RecordIDPath: "contact.id", ActionKey: "sync", EventFields: []integrationmodel.EventFieldRequirement{{Path: "contact.id", Type: "text", Required: true}}, Enabled: true}}); err != nil {
 		t.Fatal(err)
 	}
 	workers := NewWorkerStore(database, dialect, delivery, operations, "runtime-a")
@@ -427,7 +427,7 @@ func TestLocalWorkersPersistProviderStateBeforeDispatchingEvent(t *testing.T) {
 	// although the second instant is later. Do not rely on the machine clock.
 	materializedAt := time.Date(2026, 9, 11, 10, 0, 0, 123000000, time.UTC)
 	if err := materializeProviderTasks(t.Context(), database, dialect, providers, nil, connector.Connection{
-		Key: "primary", WorkspaceID: "workspace-a", ConnectorKey: "crm", ProviderKey: "background", Name: "Primary", Status: "active",
+		Key: "primary", TenantID: "tenant-a", ConnectorKey: "crm", ProviderKey: "background", Name: "Primary", Status: "active",
 	}, materializedAt); err != nil {
 		t.Fatal(err)
 	}

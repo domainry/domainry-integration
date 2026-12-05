@@ -16,7 +16,7 @@ import (
 )
 
 // Called only after account ownership/current action filtering. The bounded
-// owner reads deliberately use the connection's workspace and key, not creator
+// owner reads deliberately use the connection's tenant and key, not creator
 // identity: a shared or administratively provisioned account has a separate owner.
 func (s *ManagementStore) enrichAccountReadiness(ctx context.Context, a *sdk.ConnectionAccount) error {
 	out := &sdk.ConnectionAccountReadiness{State: "unconfigured"}
@@ -34,13 +34,13 @@ func (s *ManagementStore) enrichAccountReadiness(ctx context.Context, a *sdk.Con
 		out.State = "provider_unavailable"
 		return nil
 	}
-	trusted := model.WithAccessScope(ctx, model.AccessScope{WorkspaceID: a.WorkspaceID, ActorID: a.OwnerUserID, PermissionKey: "integration.connection_accounts.readiness", Unrestricted: true})
+	trusted := model.WithAccessScope(ctx, model.AccessScope{TenantID: a.TenantID, ActorID: a.OwnerUserID, PermissionKey: "integration.connection_accounts.readiness", Unrestricted: true})
 	// ActorID must be nonempty for shared account read scopes. This is owner-local
 	// metadata access after authorization, never a new user grant.
 	if a.OwnerUserID == "" {
-		trusted = model.WithAccessScope(ctx, model.AccessScope{WorkspaceID: a.WorkspaceID, ActorID: "integration", PermissionKey: "integration.connection_accounts.readiness", Unrestricted: true})
+		trusted = model.WithAccessScope(ctx, model.AccessScope{TenantID: a.TenantID, ActorID: "integration", PermissionKey: "integration.connection_accounts.readiness", Unrestricted: true})
 	}
-	connection, err := s.GetConnection(trusted, a.WorkspaceID, a.Key)
+	connection, err := s.GetConnection(trusted, a.TenantID, a.Key)
 	if err != nil {
 		return err
 	}
@@ -58,7 +58,7 @@ func (s *ManagementStore) enrichAccountReadiness(ctx context.Context, a *sdk.Con
 		return nil
 	}
 	if oauthApplicationKey != "" {
-		application, ciphertext, applicationErr := s.oauthApplication(ctx, a.WorkspaceID, oauthApplicationKey)
+		application, ciphertext, applicationErr := s.oauthApplication(ctx, a.TenantID, oauthApplicationKey)
 		if applicationErr != nil || !application.Configured || strings.TrimSpace(application.ClientID) == "" || ciphertext == "" || application.ConnectorKey != connection.ConnectorKey || application.ProviderKey != connection.ProviderKey {
 			out.State = "credential_unavailable"
 			return nil
@@ -68,7 +68,7 @@ func (s *ManagementStore) enrichAccountReadiness(ctx context.Context, a *sdk.Con
 	// decrypts both account material and shared OAuth application credentials.
 	var earliestExpiry time.Time
 	for _, key := range materialKeys {
-		secret, err := s.getSecret(trusted, a.WorkspaceID, key)
+		secret, err := s.getSecret(trusted, a.TenantID, key)
 		if err != nil {
 			return err
 		}
@@ -94,7 +94,7 @@ func (s *ManagementStore) enrichAccountReadiness(ctx context.Context, a *sdk.Con
 				return nil
 			}
 		}
-		statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_secret_materials").Columns("secret_key").Where(query.And(query.Equal("workspace_id", a.WorkspaceID), query.Equal("secret_key", key))).Limit(1).Build()
+		statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_secret_materials").Columns("secret_key").Where(query.And(query.Equal("tenant_id", a.TenantID), query.Equal("secret_key", key))).Limit(1).Build()
 		if err != nil {
 			return err
 		}
@@ -105,7 +105,7 @@ func (s *ManagementStore) enrichAccountReadiness(ctx context.Context, a *sdk.Con
 			return err
 		}
 	}
-	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("granted_scopes_json").Where(query.And(query.Equal("workspace_id", a.WorkspaceID), query.Equal("connection_key", a.Key))).Limit(1).Build()
+	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("granted_scopes_json").Where(query.And(query.Equal("tenant_id", a.TenantID), query.Equal("connection_key", a.Key))).Limit(1).Build()
 	if err != nil {
 		return err
 	}
@@ -135,12 +135,12 @@ func (s *ManagementStore) enrichAccountReadiness(ctx context.Context, a *sdk.Con
 
 // Provisioned in the same transaction as the OAuth account and receipt. Manual
 // connection/application configuration cannot manufacture provider-granted scopes.
-func (s *ManagementStore) saveConnectionGrant(ctx context.Context, workspace, key string, scopes []string) error {
+func (s *ManagementStore) saveConnectionGrant(ctx context.Context, tenant, key string, scopes []string) error {
 	raw, err := json.Marshal(scopes)
 	if err != nil {
 		return err
 	}
-	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_connections").Set("granted_scopes_json", string(raw)).Where(query.And(query.Equal("workspace_id", workspace), query.Equal("connection_key", key))).Build()
+	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_connections").Set("granted_scopes_json", string(raw)).Where(query.And(query.Equal("tenant_id", tenant), query.Equal("connection_key", key))).Build()
 	if err != nil {
 		return err
 	}

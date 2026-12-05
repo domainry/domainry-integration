@@ -55,7 +55,7 @@ func mappedSubject(mapping model.EventMappingRequirement, event model.Event) (st
 func (s *SubjectLifecycleStore) subjectEvents(ctx context.Context, tx *sql.Tx, r model.SubjectErasureRequest, connections []string) ([]string, []subjectExternalFence, error) {
 	owned := map[subjectExternalFence]bool{}
 	external := []subjectExternalFence{}
-	stmt, args, err := query.NewWorkspaceSelectBuilder(s.dialect, "_integration_external_identities", r.WorkspaceID).Columns("provider", "external_subject").Where(query.Equal("actor_id", r.SubjectID)).Build()
+	stmt, args, err := query.NewTenantSelectBuilder(s.dialect, "_integration_external_identities", r.TenantID).Columns("provider", "external_subject").Where(query.Equal("actor_id", r.SubjectID)).Build()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -85,7 +85,7 @@ func (s *SubjectLifecycleStore) subjectEvents(ctx context.Context, tx *sql.Tx, r
 		return external[i].SubjectSHA256 < external[j].SubjectSHA256
 	})
 	external = slices.Compact(external)
-	mappings, err := listEventMappingDefinitions(metadatamodulehost.WithExecutor(ctx, tx), s.definitions, r.WorkspaceID)
+	mappings, err := listEventMappingDefinitions(metadatamodulehost.WithExecutor(ctx, tx), s.definitions, r.TenantID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -94,7 +94,7 @@ func (s *SubjectLifecycleStore) subjectEvents(ctx context.Context, tx *sql.Tx, r
 	for _, id := range ids {
 		seen[id] = true
 	}
-	stmt, args, err = query.NewWorkspaceSelectBuilder(s.dialect, "_integration_events", r.WorkspaceID).Columns("event_id", "provider", "event_type", "payload_json").Build()
+	stmt, args, err = query.NewTenantSelectBuilder(s.dialect, "_integration_events", r.TenantID).Columns("event_id", "provider", "event_type", "payload_json").Build()
 	if err != nil {
 		return nil, nil, err
 	}

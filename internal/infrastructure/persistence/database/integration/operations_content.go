@@ -42,7 +42,7 @@ func providerConnectionSHA256(c deliveryConnection) string {
 	if len(refs) == 0 {
 		refs = nil
 	}
-	raw, err := json.Marshal([]any{c.WorkspaceID, c.Key, c.ConnectorKey, c.ProviderKey, c.Status, c.UpdatedAt, config, refs})
+	raw, err := json.Marshal([]any{c.TenantID, c.Key, c.ConnectorKey, c.ProviderKey, c.Status, c.UpdatedAt, config, refs})
 	if err != nil {
 		return ""
 	}

@@ -23,31 +23,31 @@ const (
 	// the 100k-account baseline from being rejected locally; provider-specific
 	// quota telemetry and adaptive admission remain separate operational work.
 	providerKindRatePerMinute       = int64(20000)
-	providerWorkspaceRatePerMinute  = int64(1000)
+	providerTenantRatePerMinute     = int64(1000)
 	providerConnectionRatePerMinute = int64(120)
 )
 
 type providerRateScope struct {
-	workspaceID string
-	kind        string
-	key         string
-	limit       int64
+	tenantID string
+	kind     string
+	key      string
+	limit    int64
 }
 
 func providerTaskRateScopes(candidate providerTaskCandidate) []providerRateScope {
 	return []providerRateScope{
-		{workspaceID: "_platform", kind: "global", key: "all", limit: providerGlobalRatePerMinute},
-		{workspaceID: "_platform", kind: "provider", key: ownerID("rate_key_", candidate.connectorKey, candidate.providerKey), limit: providerKindRatePerMinute},
-		{workspaceID: candidate.workspaceID, kind: "workspace", key: ownerID("rate_key_", candidate.workspaceID, "workspace"), limit: providerWorkspaceRatePerMinute},
-		{workspaceID: candidate.workspaceID, kind: "connection", key: ownerID("rate_key_", candidate.workspaceID, candidate.connectionKey), limit: providerConnectionRatePerMinute},
+		{tenantID: "_platform", kind: "global", key: "all", limit: providerGlobalRatePerMinute},
+		{tenantID: "_platform", kind: "provider", key: ownerID("rate_key_", candidate.connectorKey, candidate.providerKey), limit: providerKindRatePerMinute},
+		{tenantID: candidate.tenantID, kind: "tenant", key: ownerID("rate_key_", candidate.tenantID, "tenant"), limit: providerTenantRatePerMinute},
+		{tenantID: candidate.tenantID, kind: "connection", key: ownerID("rate_key_", candidate.tenantID, candidate.connectionKey), limit: providerConnectionRatePerMinute},
 	}
 }
 
 func consumeProviderRate(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, scope providerRateScope, now time.Time) (bool, error) {
 	window := now.UTC().Truncate(time.Minute).UnixMilli()
 	insert, args, err := query.NewInsertBuilder(dialect, providerRateLimitTable).
-		Columns("workspace_id", "scope_kind", "scope_key", "window_started_at", "used_count", "updated_at").
-		Values(scope.workspaceID, scope.kind, scope.key, window, 0, now.UTC().UnixMilli()).
+		Columns("tenant_id", "scope_kind", "scope_key", "window_started_at", "used_count", "updated_at").
+		Values(scope.tenantID, scope.kind, scope.key, window, 0, now.UTC().UnixMilli()).
 		OnConflictDoNothing("scope_kind", "scope_key").Build()
 	if err != nil {
 		return false, err
@@ -74,9 +74,9 @@ func consumeProviderRate(ctx context.Context, database sqlhost.DBTX, dialect mod
 
 func acquireProviderConnectionLease(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, candidate providerTaskCandidate, leaseOwner string, now time.Time) (bool, error) {
 	insert, args, err := query.NewInsertBuilder(dialect, providerConnectionLeaseTable).
-		Columns("workspace_id", "connection_key", "lease_owner", "lease_expires_at", "fencing_token", "updated_at").
-		Values(candidate.workspaceID, candidate.connectionKey, "", int64(0), int64(0), now.UTC().UnixMilli()).
-		OnConflictDoNothing("workspace_id", "connection_key").Build()
+		Columns("tenant_id", "connection_key", "lease_owner", "lease_expires_at", "fencing_token", "updated_at").
+		Values(candidate.tenantID, candidate.connectionKey, "", int64(0), int64(0), now.UTC().UnixMilli()).
+		OnConflictDoNothing("tenant_id", "connection_key").Build()
 	if err != nil {
 		return false, err
 	}
@@ -86,7 +86,7 @@ func acquireProviderConnectionLease(ctx context.Context, database sqlhost.DBTX, 
 	claim, args, err := query.NewUpdateBuilder(dialect, providerConnectionLeaseTable).
 		Set("lease_owner", leaseOwner).Set("lease_expires_at", now.Add(providerTaskLeaseDuration).UnixMilli()).
 		SetExpression("fencing_token", query.Add(query.Column("fencing_token"), query.Value(1))).Set("updated_at", now.UTC().UnixMilli()).
-		Where(query.And(query.Equal("workspace_id", candidate.workspaceID), query.Equal("connection_key", candidate.connectionKey), query.Or(query.Equal("lease_owner", ""), query.LessThanOrEqual("lease_expires_at", now.UTC().UnixMilli())))).Build()
+		Where(query.And(query.Equal("tenant_id", candidate.tenantID), query.Equal("connection_key", candidate.connectionKey), query.Or(query.Equal("lease_owner", ""), query.LessThanOrEqual("lease_expires_at", now.UTC().UnixMilli())))).Build()
 	if err != nil {
 		return false, err
 	}
@@ -131,7 +131,7 @@ func (s *WorkerStore) acquireProviderTask(ctx context.Context, candidate provide
 func (s *WorkerStore) releaseProviderConnectionLease(ctx context.Context, candidate providerTaskCandidate, leaseOwner string, now time.Time) error {
 	statement, args, err := query.NewUpdateBuilder(s.dialect, providerConnectionLeaseTable).
 		Set("lease_owner", "").Set("lease_expires_at", int64(0)).Set("updated_at", now.UTC().UnixMilli()).
-		Where(query.And(query.Equal("workspace_id", candidate.workspaceID), query.Equal("connection_key", candidate.connectionKey), query.Equal("lease_owner", leaseOwner))).Build()
+		Where(query.And(query.Equal("tenant_id", candidate.tenantID), query.Equal("connection_key", candidate.connectionKey), query.Equal("lease_owner", leaseOwner))).Build()
 	if err != nil {
 		return err
 	}

@@ -84,8 +84,8 @@ func setupOAuthStore(t *testing.T) (*ManagementStore, *oauthStoreProvider, integ
 	resolver := NewSecretResolver(db, dialect, cipher)
 	delivery := NewDeliveryStore(db, dialect, deliveryTestProviders{provider}, resolver)
 	store := NewManagementStore(db, dialect, cipher, delivery)
-	subject := integrationsdk.ConnectionAccountSubject{WorkspaceID: "workspace-a", UserID: "user-a", Access: integrationsdk.ConnectionAccountAccess{Personal: true}}
-	app, err := store.UpsertOAuthApplication(t.Context(), "workspace-a", "google", "admin", integrationsdk.OAuthApplicationInput{ConnectorKey: "crm", ProviderKey: "probe", Name: "Test OAuth", ClientID: "client", ClientSecret: "private-client", RedirectURI: "https://product.example.test/callback", Scopes: []string{"read", "write"}, Enabled: true})
+	subject := integrationsdk.ConnectionAccountSubject{TenantID: "tenant-a", UserID: "user-a", Access: integrationsdk.ConnectionAccountAccess{Personal: true}}
+	app, err := store.UpsertOAuthApplication(t.Context(), "tenant-a", "google", "admin", integrationsdk.OAuthApplicationInput{ConnectorKey: "crm", ProviderKey: "probe", Name: "Test OAuth", ClientID: "client", ClientSecret: "private-client", RedirectURI: "https://product.example.test/callback", Scopes: []string{"read", "write"}, Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,11 +212,11 @@ func TestOAuthAccountsOwnTokensAndShareApplicationCredentialsByReference(t *test
 	second.UserID = "user-b"
 	secondSession := complete(second)
 
-	firstConnection, err := store.GetConnection(t.Context(), first.WorkspaceID, firstSession.Account.Key)
+	firstConnection, err := store.GetConnection(t.Context(), first.TenantID, firstSession.Account.Key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondConnection, err := store.GetConnection(t.Context(), second.WorkspaceID, secondSession.Account.Key)
+	secondConnection, err := store.GetConnection(t.Context(), second.TenantID, secondSession.Account.Key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,19 +249,19 @@ func TestOAuthAccountsOwnTokensAndShareApplicationCredentialsByReference(t *test
 		t.Fatal("OAuth store does not use the production secret resolver")
 	}
 	for _, connection := range []integrationsdk.Connection{firstConnection, secondConnection} {
-		resolved, resolveErr := resolver.ResolveSecretReferencesSnapshot(t.Context(), connection.WorkspaceID, connection.SecretRefs)
+		resolved, resolveErr := resolver.ResolveSecretReferencesSnapshot(t.Context(), connection.TenantID, connection.SecretRefs)
 		if resolveErr != nil || resolved.Values["client_id"] != "client" || resolved.Values["client_secret"] != "private-client" {
 			t.Fatalf("shared application credentials did not resolve: values=%+v error=%v", resolved.Values, resolveErr)
 		}
 		if _, versioned := resolved.Versions["client_secret"]; versioned {
 			t.Fatal("shared application client secret was exposed as account-writable material")
 		}
-		if updateErr := resolver.ApplySecretUpdates(t.Context(), connection.WorkspaceID, connection.SecretRefs, map[string]string{"client_secret": "provider-overwrite"}); updateErr == nil {
+		if updateErr := resolver.ApplySecretUpdates(t.Context(), connection.TenantID, connection.SecretRefs, map[string]string{"client_secret": "provider-overwrite"}); updateErr == nil {
 			t.Fatal("provider updated shared OAuth application credentials")
 		}
 	}
 
-	rotated, err := store.UpsertOAuthApplication(t.Context(), application.WorkspaceID, application.Key, "admin", integrationsdk.OAuthApplicationInput{
+	rotated, err := store.UpsertOAuthApplication(t.Context(), application.TenantID, application.Key, "admin", integrationsdk.OAuthApplicationInput{
 		ConnectorKey: application.ConnectorKey, ProviderKey: application.ProviderKey, Name: application.Name,
 		ClientID: "rotated-client", ClientSecret: "rotated-private-client", RedirectURI: application.RedirectURI,
 		Scopes: application.Scopes, ConnectionConfig: application.ConnectionConfig, Enabled: true, ExpectedUpdatedAt: application.UpdatedAt,
@@ -269,22 +269,22 @@ func TestOAuthAccountsOwnTokensAndShareApplicationCredentialsByReference(t *test
 	if err != nil || rotated.ClientID != "rotated-client" {
 		t.Fatal("rotate shared OAuth application", err)
 	}
-	resolved, err := resolver.ResolveSecretReferences(t.Context(), secondConnection.WorkspaceID, secondConnection.SecretRefs)
+	resolved, err := resolver.ResolveSecretReferences(t.Context(), secondConnection.TenantID, secondConnection.SecretRefs)
 	if err != nil || resolved["client_id"] != "rotated-client" || resolved["client_secret"] != "rotated-private-client" {
 		t.Fatalf("account did not observe shared credential rotation: values=%+v error=%v", resolved, err)
 	}
 	if _, err = store.RevokeConnectionAccount(t.Context(), first, firstSession.Account.Key, firstSession.Account.UpdatedAt); err != nil {
 		t.Fatal("revoke first account", err)
 	}
-	resolved, err = resolver.ResolveSecretReferences(t.Context(), secondConnection.WorkspaceID, secondConnection.SecretRefs)
+	resolved, err = resolver.ResolveSecretReferences(t.Context(), secondConnection.TenantID, secondConnection.SecretRefs)
 	if err != nil || resolved["client_secret"] != "rotated-private-client" {
 		t.Fatalf("revoking one account damaged shared application credentials: values=%+v error=%v", resolved, err)
 	}
 }
-func TestOAuthSessionRejectsCrossUserWorkspaceScopeAndState(t *testing.T) {
+func TestOAuthSessionRejectsCrossUserTenantScopeAndState(t *testing.T) {
 	store, provider, subject, _ := setupOAuthStore(t)
 	session, state := startOAuthStore(t, store, subject)
-	for _, other := range []integrationsdk.ConnectionAccountSubject{{WorkspaceID: "workspace-a", UserID: "user-b", Access: subject.Access}, {WorkspaceID: "workspace-b", UserID: "user-a", Access: subject.Access}, {WorkspaceID: "workspace-a", UserID: "user-a"}} {
+	for _, other := range []integrationsdk.ConnectionAccountSubject{{TenantID: "tenant-a", UserID: "user-b", Access: subject.Access}, {TenantID: "tenant-b", UserID: "user-a", Access: subject.Access}, {TenantID: "tenant-a", UserID: "user-a"}} {
 		if _, err := store.CompleteOAuthAuthorization(t.Context(), other, integrationsdk.OAuthAuthorizationCallback{State: state, Code: "accepted"}); err == nil {
 			t.Fatal("foreign callback accepted")
 		}
@@ -295,8 +295,8 @@ func TestOAuthSessionRejectsCrossUserWorkspaceScopeAndState(t *testing.T) {
 	if _, err := store.CompleteOAuthAuthorization(t.Context(), subject, integrationsdk.OAuthAuthorizationCallback{State: strings.Repeat("x", 43), Code: "accepted"}); err == nil {
 		t.Fatal("forged state accepted")
 	}
-	if _, err := store.StartOAuthAuthorization(t.Context(), subject, integrationsdk.OAuthAuthorizationInput{ApplicationKey: "google", Scope: integrationsdk.ConnectionAccountScopeWorkspace, Scopes: []string{"read"}}); err == nil {
-		t.Fatal("personal grant created workspace session")
+	if _, err := store.StartOAuthAuthorization(t.Context(), subject, integrationsdk.OAuthAuthorizationInput{ApplicationKey: "google", Scope: integrationsdk.ConnectionAccountScopeTenant, Scopes: []string{"read"}}); err == nil {
+		t.Fatal("personal grant created tenant session")
 	}
 	if _, err := store.StartOAuthAuthorization(t.Context(), subject, integrationsdk.OAuthAuthorizationInput{ApplicationKey: "google", Scope: integrationsdk.ConnectionAccountScopePersonal, Scopes: []string{"unconfigured"}}); err == nil {
 		t.Fatal("unconfigured scope accepted")
@@ -343,7 +343,7 @@ func TestOAuthApplicationChangeDuringExchangeRollsBackCredentialsAndNeedsNewAuth
 	store, provider, subject, app := setupOAuthStore(t)
 	session, state := startOAuthStore(t, store, subject)
 	provider.during = func() {
-		if _, err := store.UpsertOAuthApplication(t.Context(), "workspace-a", app.Key, "admin", integrationsdk.OAuthApplicationInput{ConnectorKey: app.ConnectorKey, ProviderKey: app.ProviderKey, Name: app.Name, ClientID: app.ClientID, RedirectURI: app.RedirectURI, Scopes: app.Scopes, Enabled: false, ExpectedUpdatedAt: app.UpdatedAt}); err != nil {
+		if _, err := store.UpsertOAuthApplication(t.Context(), "tenant-a", app.Key, "admin", integrationsdk.OAuthApplicationInput{ConnectorKey: app.ConnectorKey, ProviderKey: app.ProviderKey, Name: app.Name, ClientID: app.ClientID, RedirectURI: app.RedirectURI, Scopes: app.Scopes, Enabled: false, ExpectedUpdatedAt: app.UpdatedAt}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -372,7 +372,7 @@ func TestOAuthConcurrentCallbacksAndCancellationPersistOneEncryptedAccount(t *te
 	store, provider, subject, _ := setupOAuthStore(t)
 	session, state := startOAuthStore(t, store, subject)
 	var rawApplication, ciphertext, rawSession, verifierCiphertext string
-	if err := store.database.QueryRowContext(t.Context(), "SELECT application_json,client_ciphertext FROM _integration_oauth_applications WHERE workspace_id=? AND application_key=?", "workspace-a", "google").Scan(&rawApplication, &ciphertext); err != nil {
+	if err := store.database.QueryRowContext(t.Context(), "SELECT application_json,client_ciphertext FROM _integration_oauth_applications WHERE tenant_id=? AND application_key=?", "tenant-a", "google").Scan(&rawApplication, &ciphertext); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.database.QueryRowContext(t.Context(), "SELECT session_json,verifier_ciphertext FROM _integration_oauth_sessions WHERE session_id=?", session.SessionID).Scan(&rawSession, &verifierCiphertext); err != nil {

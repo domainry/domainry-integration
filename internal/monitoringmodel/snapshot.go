@@ -10,7 +10,7 @@ import (
 const DeliveryWindow = 5 * time.Minute
 
 // PersistenceSnapshot contains installation-wide aggregates only. Connection,
-// workspace, invocation, run and payload identities never cross this boundary.
+// tenant, invocation, run and payload identities never cross this boundary.
 type PersistenceSnapshot struct {
 	Run            integrationsdk.ProviderRunSnapshot
 	DeliveryWindow time.Duration

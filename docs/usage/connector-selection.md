@@ -43,7 +43,7 @@ Requirement: “After an approved order, create the customer in Acme CRM.” The
 
 ## Permissions and scope
 
-Connector discovery is read-only. Using a selected Provider still requires an explicitly authorized Workspace or current-user connection, the Provider's declared scopes, and the owning Business Operation's permission. Catalog visibility never grants credential or invocation access.
+Connector discovery is read-only. Using a selected Provider still requires an explicitly authorized Tenant or current-user connection, the Provider's declared scopes, and the owning Business Operation's permission. Catalog visibility never grants credential or invocation access.
 
 ## Boundaries
 

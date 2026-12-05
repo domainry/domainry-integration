@@ -10,7 +10,7 @@ func (h *handler) registerOAuth() {
 		if !h.oauthReady(w) {
 			return
 		}
-		value, err := h.oauthApplications.ListOAuthApplications(r.Context(), workspace(r))
+		value, err := h.oauthApplications.ListOAuthApplications(r.Context(), tenant(r))
 		respond(w, map[string]any{"items": value}, err)
 	})
 	h.mux.HandleFunc("PUT /integration/v1/management/oauth-applications/{key}", func(w http.ResponseWriter, r *http.Request) {
@@ -21,7 +21,7 @@ func (h *handler) registerOAuth() {
 		if !decode(w, r, &input) {
 			return
 		}
-		value, err := h.oauthApplications.UpsertOAuthApplication(r.Context(), workspace(r), r.PathValue("key"), actor(r), input)
+		value, err := h.oauthApplications.UpsertOAuthApplication(r.Context(), tenant(r), r.PathValue("key"), actor(r), input)
 		respond(w, value, err)
 	})
 	h.mux.HandleFunc("GET /integration/v1/oauth-authorizations/options", func(w http.ResponseWriter, r *http.Request) {

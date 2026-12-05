@@ -10,7 +10,7 @@ import (
 // target exists and that the declared input bindings match that target's
 // authored contract.
 func (r EventMappingRequirement) Validate() error {
-	for name, value := range map[string]string{"key": r.Key, "workspace_id": r.WorkspaceID, "provider": r.Provider, "target_type": r.TargetType} {
+	for name, value := range map[string]string{"key": r.Key, "tenant_id": r.TenantID, "provider": r.Provider, "target_type": r.TargetType} {
 		if strings.TrimSpace(value) == "" {
 			return fmt.Errorf("Integration event mapping %s is required", name)
 		}

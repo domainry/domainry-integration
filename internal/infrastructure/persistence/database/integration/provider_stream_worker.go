@@ -24,30 +24,30 @@ const (
 var errProviderStreamLeaseLost = errors.New("Integration Provider stream lost its lease")
 
 type providerStreamSession struct {
-	workspaceID, connectionKey string
-	cancel                     context.CancelFunc
-	done                       <-chan struct{}
+	tenantID, connectionKey string
+	cancel                  context.CancelFunc
+	done                    <-chan struct{}
 }
 
 type providerStreamCandidate struct {
-	id                                                               int64
-	workspaceID, connectorKey, providerKey, connectionKey, streamKey string
-	traceExecutionID, traceContext                                   string
-	stateVersion, attemptCount, traceAttempt                         int
-	payload, progress, status                                        string
-	dueAt, leaseExpiresAt, fencingToken                              int64
+	id                                                            int64
+	tenantID, connectorKey, providerKey, connectionKey, streamKey string
+	traceExecutionID, traceContext                                string
+	stateVersion, attemptCount, traceAttempt                      int
+	payload, progress, status                                     string
+	dueAt, leaseExpiresAt, fencingToken                           int64
 }
 
 // NotifyProviderStreamChange immediately cancels a locally owned generation.
 // The database fence written by Management remains the cross-process source of
 // truth; this signal only removes the local lease-renew interval delay.
-func (s *WorkerStore) NotifyProviderStreamChange(workspaceID, connectionKey string) {
+func (s *WorkerStore) NotifyProviderStreamChange(tenantID, connectionKey string) {
 	if s == nil {
 		return
 	}
 	s.streamMu.Lock()
 	for _, session := range s.streamSessions {
-		if session.workspaceID == workspaceID && session.connectionKey == connectionKey {
+		if session.tenantID == tenantID && session.connectionKey == connectionKey {
 			session.cancel()
 		}
 	}
@@ -136,8 +136,8 @@ func (s *WorkerStore) listProviderStreamCandidates(ctx context.Context, now time
 		query.And(query.Equal("status", "running"), query.LessThanOrEqual("lease_expires_at", nowMillis)),
 	))
 	statement, args, err := query.NewSelectBuilder(s.dialect, providerRunTable).
-		Columns("id", "workspace_id", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "payload_json", "progress_json", "status", "attempt_count", "trace_execution_id", "trace_context", "trace_attempt", "fencing_token", "due_at", "lease_expires_at").
-		Where(predicate).OrderBy(query.Ascending("due_at"), query.Ascending("workspace_id"), query.Ascending("connection_key"), query.Ascending("task_key")).Limit(limit).Build()
+		Columns("id", "tenant_id", "connector_key", "provider_key", "connection_key", "task_key", "state_version", "payload_json", "progress_json", "status", "attempt_count", "trace_execution_id", "trace_context", "trace_attempt", "fencing_token", "due_at", "lease_expires_at").
+		Where(predicate).OrderBy(query.Ascending("due_at"), query.Ascending("tenant_id"), query.Ascending("connection_key"), query.Ascending("task_key")).Limit(limit).Build()
 	if err != nil {
 		return nil, err
 	}
@@ -150,11 +150,11 @@ func (s *WorkerStore) listProviderStreamCandidates(ctx context.Context, now time
 	for rows.Next() {
 		var value providerStreamCandidate
 		var progress sql.NullString
-		if err := rows.Scan(&value.id, &value.workspaceID, &value.connectorKey, &value.providerKey, &value.connectionKey, &value.streamKey, &value.stateVersion, &value.payload, &progress, &value.status, &value.attemptCount, &value.traceExecutionID, &value.traceContext, &value.traceAttempt, &value.fencingToken, &value.dueAt, &value.leaseExpiresAt); err != nil {
+		if err := rows.Scan(&value.id, &value.tenantID, &value.connectorKey, &value.providerKey, &value.connectionKey, &value.streamKey, &value.stateVersion, &value.payload, &progress, &value.status, &value.attemptCount, &value.traceExecutionID, &value.traceContext, &value.traceAttempt, &value.fencingToken, &value.dueAt, &value.leaseExpiresAt); err != nil {
 			return nil, err
 		}
 		if strings.TrimSpace(value.traceExecutionID) == "" {
-			value.traceExecutionID = providerRunExecutionID(value.workspaceID, providerRunKindStream, value.connectionKey, value.streamKey)
+			value.traceExecutionID = providerRunExecutionID(value.tenantID, providerRunKindStream, value.connectionKey, value.streamKey)
 		}
 		if progress.Valid {
 			value.progress = progress.String
@@ -168,7 +168,7 @@ func (s *WorkerStore) claimProviderStream(ctx context.Context, candidate *provid
 	owner := s.workerID + ":stream"
 	statement, args, err := query.NewUpdateBuilder(s.dialect, providerRunTable).
 		Set("status", "running").Set("lease_owner", owner).Set("lease_expires_at", now.Add(providerStreamLeaseDuration).UnixMilli()).Set("fencing_token", candidate.fencingToken+1).SetExpression("trace_attempt", query.Add(query.Column("trace_attempt"), query.Value(1))).Set("updated_at", now.UnixMilli()).
-		Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, candidate.workspaceID, providerRunTable, strconv.FormatInt(candidate.id, 10)), query.Equal("run_kind", providerRunKindStream), query.Equal("id", candidate.id), query.Equal("status", candidate.status), query.Equal("trace_attempt", candidate.traceAttempt), query.Equal("fencing_token", candidate.fencingToken), query.Equal("due_at", candidate.dueAt), query.Equal("lease_expires_at", candidate.leaseExpiresAt))).Build()
+		Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, candidate.tenantID, providerRunTable, strconv.FormatInt(candidate.id, 10)), query.Equal("run_kind", providerRunKindStream), query.Equal("id", candidate.id), query.Equal("status", candidate.status), query.Equal("trace_attempt", candidate.traceAttempt), query.Equal("fencing_token", candidate.fencingToken), query.Equal("due_at", candidate.dueAt), query.Equal("lease_expires_at", candidate.leaseExpiresAt))).Build()
 	if err != nil {
 		return false, err
 	}
@@ -197,7 +197,7 @@ func (s *WorkerStore) startProviderStream(parent context.Context, candidate prov
 		close(done)
 		return
 	}
-	s.streamSessions[candidate.id] = providerStreamSession{workspaceID: candidate.workspaceID, connectionKey: candidate.connectionKey, cancel: cancel, done: done}
+	s.streamSessions[candidate.id] = providerStreamSession{tenantID: candidate.tenantID, connectionKey: candidate.connectionKey, cancel: cancel, done: done}
 	s.streamMu.Unlock()
 	go func() {
 		defer close(done)
@@ -217,7 +217,7 @@ func (s *WorkerStore) executeProviderStream(ctx context.Context, candidate provi
 	outcome := "stopped"
 	var traceErr error
 	defer func() { finishProviderRunTrace(span, outcome, traceErr) }()
-	connection, err := s.delivery.connection(ctx, deliveryRequest(candidate.workspaceID, candidate.connectorKey, candidate.connectionKey))
+	connection, err := s.delivery.connection(ctx, deliveryRequest(candidate.tenantID, candidate.connectorKey, candidate.connectionKey))
 	if err != nil || connection.Status != "active" {
 		if err == nil {
 			err = fmt.Errorf("Integration Provider stream connection is inactive")
@@ -242,7 +242,7 @@ func (s *WorkerStore) executeProviderStream(ctx context.Context, candidate provi
 		s.finishProviderStream(candidate, traceErr, false)
 		return
 	}
-	resolvedSecrets, err := s.delivery.resolveProviderSecrets(ctx, candidate.workspaceID, connection.SecretRefs)
+	resolvedSecrets, err := s.delivery.resolveProviderSecrets(ctx, candidate.tenantID, connection.SecretRefs)
 	if err != nil {
 		traceErr = err
 		s.finishProviderStream(candidate, err, ctx.Err() != nil)
@@ -255,9 +255,9 @@ func (s *WorkerStore) executeProviderStream(ctx context.Context, candidate provi
 	go func() {
 		runDone <- processor.RunStream(runContext, connector.StreamRequest{
 			StreamKey: candidate.streamKey, StateVersion: candidate.stateVersion,
-			Connection: connector.Connection{Key: connection.Key, WorkspaceID: connection.WorkspaceID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs},
+			Connection: connector.Connection{Key: connection.Key, TenantID: connection.TenantID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs},
 			State:      []byte(candidate.payload), Secrets: resolvedSecrets.Values, Now: s.now(),
-			Principal: connector.Principal{WorkspaceID: candidate.workspaceID, RequestID: strconv.FormatInt(candidate.id, 10), IsAuthenticated: true},
+			Principal: connector.Principal{TenantID: candidate.tenantID, RequestID: strconv.FormatInt(candidate.id, 10), IsAuthenticated: true},
 		}, sink)
 	}()
 	renew := time.NewTicker(providerStreamRenewInterval)
@@ -377,7 +377,7 @@ func (s *providerStreamSink) Commit(ctx context.Context, checkpoint connector.St
 	statement, args, err := query.NewUpdateBuilder(s.store.dialect, providerRunTable).
 		Set("payload_json", string(checkpoint.State)).Set("progress_json", progress).Set("last_success_at", now.UnixMilli()).Set("attempt_count", 0).Set("last_error_code", "").
 		Set("lease_expires_at", now.Add(providerStreamLeaseDuration).UnixMilli()).Set("updated_at", now.UnixMilli()).
-		Where(query.And(subjectRowsWriteAllowed(s.store.subjectLifecycle, s.store.dialect, s.candidate.workspaceID, providerRunTable, strconv.FormatInt(s.candidate.id, 10)), query.Equal("run_kind", providerRunKindStream), query.Equal("id", s.candidate.id), query.Equal("status", "running"), query.Equal("lease_owner", s.store.workerID+":stream"), query.Equal("fencing_token", s.candidate.fencingToken))).Build()
+		Where(query.And(subjectRowsWriteAllowed(s.store.subjectLifecycle, s.store.dialect, s.candidate.tenantID, providerRunTable, strconv.FormatInt(s.candidate.id, 10)), query.Equal("run_kind", providerRunKindStream), query.Equal("id", s.candidate.id), query.Equal("status", "running"), query.Equal("lease_owner", s.store.workerID+":stream"), query.Equal("fencing_token", s.candidate.fencingToken))).Build()
 	if err != nil {
 		return err
 	}
@@ -388,13 +388,13 @@ func (s *providerStreamSink) Commit(ctx context.Context, checkpoint connector.St
 	if affected, _ := updated.RowsAffected(); affected != 1 {
 		return errProviderStreamLeaseLost
 	}
-	ownerUserID, err := connectionOwnerUserID(ctx, tx, s.store.dialect, s.candidate.workspaceID, s.candidate.connectionKey)
+	ownerUserID, err := connectionOwnerUserID(ctx, tx, s.store.dialect, s.candidate.tenantID, s.candidate.connectionKey)
 	if err != nil {
 		return err
 	}
 	inserted := 0
 	for _, event := range checkpoint.Events {
-		accepted, err := insertProviderEvent(ctx, tx, s.store.dialect, s.store.subjectLifecycle, s.candidate.workspaceID, s.candidate.connectorKey, s.candidate.providerKey, s.candidate.connectionKey, ownerUserID, event, false, now)
+		accepted, err := insertProviderEvent(ctx, tx, s.store.dialect, s.store.subjectLifecycle, s.candidate.tenantID, s.candidate.connectorKey, s.candidate.providerKey, s.candidate.connectionKey, ownerUserID, event, false, now)
 		if err != nil {
 			return err
 		}

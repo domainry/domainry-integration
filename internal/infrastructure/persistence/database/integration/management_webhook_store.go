@@ -11,17 +11,17 @@ import (
 	"github.com/domainry/domainry-orm/query"
 )
 
-func (s *ManagementStore) ListWebhookSubscriptions(ctx context.Context, workspaceID string) ([]integrationsdk.WebhookSubscription, error) {
-	workspaceID, err := requiredOwnerValue("workspace ID", workspaceID)
+func (s *ManagementStore) ListWebhookSubscriptions(ctx context.Context, tenantID string) ([]integrationsdk.WebhookSubscription, error) {
+	tenantID, err := requiredOwnerValue("tenant ID", tenantID)
 	if err != nil {
 		return nil, err
 	}
-	where, err := scopedWhere(ctx, workspaceID, "", "")
+	where, err := scopedWhere(ctx, tenantID, "", "")
 	if err != nil {
 		return nil, err
 	}
 	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_webhook_subscriptions").Columns(
-		"subscription_key", "workspace_id", "name", "connector_key", "connection_key", "event_types_json", "status", "description", "created_by", "created_at", "updated_at", "disabled_at",
+		"subscription_key", "tenant_id", "name", "connector_key", "connection_key", "event_types_json", "status", "description", "created_by", "created_at", "updated_at", "disabled_at",
 	).Where(where).OrderBy(query.Ascending("subscription_key")).Build()
 	if err != nil {
 		return nil, err
@@ -48,7 +48,7 @@ func scanWebhookSubscription(row rowScanner) (integrationsdk.WebhookSubscription
 	var disabledAt sql.NullInt64
 	var createdAt, updatedAt int64
 	var eventTypesJSON string
-	if err := row.Scan(&value.Key, &value.WorkspaceID, &name, &value.ConnectorKey, &value.ConnectionKey, &eventTypesJSON, &value.Status, &description, &createdBy, &createdAt, &updatedAt, &disabledAt); err != nil {
+	if err := row.Scan(&value.Key, &value.TenantID, &name, &value.ConnectorKey, &value.ConnectionKey, &eventTypesJSON, &value.Status, &description, &createdBy, &createdAt, &updatedAt, &disabledAt); err != nil {
 		return value, err
 	}
 	value.Name, value.Description, value.CreatedBy = name.String, description.String, createdBy.String
@@ -59,13 +59,13 @@ func scanWebhookSubscription(row rowScanner) (integrationsdk.WebhookSubscription
 	return value, nil
 }
 
-func (s *ManagementStore) getWebhookSubscription(ctx context.Context, workspaceID, key string) (integrationsdk.WebhookSubscription, error) {
-	where, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "", "", query.Equal("subscription_key", strings.TrimSpace(key)))
+func (s *ManagementStore) getWebhookSubscription(ctx context.Context, tenantID, key string) (integrationsdk.WebhookSubscription, error) {
+	where, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "", "", query.Equal("subscription_key", strings.TrimSpace(key)))
 	if err != nil {
 		return integrationsdk.WebhookSubscription{}, err
 	}
 	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_webhook_subscriptions").Columns(
-		"subscription_key", "workspace_id", "name", "connector_key", "connection_key", "event_types_json", "status", "description", "created_by", "created_at", "updated_at", "disabled_at",
+		"subscription_key", "tenant_id", "name", "connector_key", "connection_key", "event_types_json", "status", "description", "created_by", "created_at", "updated_at", "disabled_at",
 	).Where(where).Limit(1).Build()
 	if err != nil {
 		return integrationsdk.WebhookSubscription{}, err
@@ -77,20 +77,20 @@ func (s *ManagementStore) getWebhookSubscription(ctx context.Context, workspaceI
 	return value, err
 }
 
-func (s *ManagementStore) UpsertWebhookSubscription(ctx context.Context, workspaceID, key, actorID string, input integrationsdk.WebhookSubscriptionInput) (integrationsdk.WebhookSubscription, error) {
-	if err := requireAllDataScope(ctx, strings.TrimSpace(workspaceID)); err != nil {
+func (s *ManagementStore) UpsertWebhookSubscription(ctx context.Context, tenantID, key, actorID string, input integrationsdk.WebhookSubscriptionInput) (integrationsdk.WebhookSubscription, error) {
+	if err := requireAllDataScope(ctx, strings.TrimSpace(tenantID)); err != nil {
 		return integrationsdk.WebhookSubscription{}, err
 	}
 	if s.transactions != nil {
 		var value integrationsdk.WebhookSubscription
 		err := s.withTransaction(ctx, func(store *ManagementStore) error {
 			var operationErr error
-			value, operationErr = store.UpsertWebhookSubscription(ctx, workspaceID, key, actorID, input)
+			value, operationErr = store.UpsertWebhookSubscription(ctx, tenantID, key, actorID, input)
 			return operationErr
 		})
 		return value, err
 	}
-	workspaceID, err := requiredOwnerValue("workspace ID", workspaceID)
+	tenantID, err := requiredOwnerValue("tenant ID", tenantID)
 	if err != nil {
 		return integrationsdk.WebhookSubscription{}, err
 	}
@@ -114,7 +114,7 @@ func (s *ManagementStore) UpsertWebhookSubscription(ctx context.Context, workspa
 		return integrationsdk.WebhookSubscription{}, err
 	}
 	now := ownerNow()
-	where, err := scopedWhere(ctx, workspaceID, "", "", query.Equal("subscription_key", key))
+	where, err := scopedWhere(ctx, tenantID, "", "", query.Equal("subscription_key", key))
 	if err != nil {
 		return integrationsdk.WebhookSubscription{}, err
 	}
@@ -130,8 +130,8 @@ func (s *ManagementStore) UpsertWebhookSubscription(ctx context.Context, workspa
 	if lookupErr == sql.ErrNoRows {
 		actorID, _ = scopeOwner(ctx, actorID)
 		statement, args, buildErr := query.NewInsertBuilder(s.dialect, "_integration_webhook_subscriptions").Columns(
-			"subscription_key", "workspace_id", "name", "connector_key", "connection_key", "event_types_json", "status", "description", "created_by", "created_at", "updated_at", "disabled_at",
-		).Values(key, workspaceID, input.Name, input.ConnectorKey, input.ConnectionKey, eventTypesJSON, input.Status, input.Description, actorID, timestampMillis(now), timestampMillis(now), int64(0)).Build()
+			"subscription_key", "tenant_id", "name", "connector_key", "connection_key", "event_types_json", "status", "description", "created_by", "created_at", "updated_at", "disabled_at",
+		).Values(key, tenantID, input.Name, input.ConnectorKey, input.ConnectionKey, eventTypesJSON, input.Status, input.Description, actorID, timestampMillis(now), timestampMillis(now), int64(0)).Build()
 		if buildErr != nil {
 			return integrationsdk.WebhookSubscription{}, buildErr
 		}
@@ -139,7 +139,7 @@ func (s *ManagementStore) UpsertWebhookSubscription(ctx context.Context, workspa
 			return integrationsdk.WebhookSubscription{}, fmt.Errorf("insert Integration webhook subscription: %w", err)
 		}
 	} else {
-		statement, args, buildErr := query.NewUpdateBuilder(s.dialect, "_integration_webhook_subscriptions").Set("name", input.Name).Set("connector_key", input.ConnectorKey).Set("connection_key", input.ConnectionKey).Set("event_types_json", eventTypesJSON).Set("status", input.Status).Set("description", input.Description).Set("disabled_at", int64(0)).Set("updated_at", timestampMillis(now)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, workspaceID, "_integration_webhook_subscriptions", ownerID("webhook_subscription_", workspaceID, key)), where)).Build()
+		statement, args, buildErr := query.NewUpdateBuilder(s.dialect, "_integration_webhook_subscriptions").Set("name", input.Name).Set("connector_key", input.ConnectorKey).Set("connection_key", input.ConnectionKey).Set("event_types_json", eventTypesJSON).Set("status", input.Status).Set("description", input.Description).Set("disabled_at", int64(0)).Set("updated_at", timestampMillis(now)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, tenantID, "_integration_webhook_subscriptions", ownerID("webhook_subscription_", tenantID, key)), where)).Build()
 		if buildErr != nil {
 			return integrationsdk.WebhookSubscription{}, buildErr
 		}
@@ -147,22 +147,22 @@ func (s *ManagementStore) UpsertWebhookSubscription(ctx context.Context, workspa
 			return integrationsdk.WebhookSubscription{}, fmt.Errorf("update Integration webhook subscription: %w", err)
 		}
 	}
-	return s.getWebhookSubscription(ctx, workspaceID, key)
+	return s.getWebhookSubscription(ctx, tenantID, key)
 }
 
-func (s *ManagementStore) DeleteWebhookSubscription(ctx context.Context, workspaceID, key string) error {
-	if err := requireAllDataScope(ctx, strings.TrimSpace(workspaceID)); err != nil {
+func (s *ManagementStore) DeleteWebhookSubscription(ctx context.Context, tenantID, key string) error {
+	if err := requireAllDataScope(ctx, strings.TrimSpace(tenantID)); err != nil {
 		return err
 	}
 	if s.transactions != nil {
 		return s.withTransaction(ctx, func(store *ManagementStore) error {
-			return store.DeleteWebhookSubscription(ctx, workspaceID, key)
+			return store.DeleteWebhookSubscription(ctx, tenantID, key)
 		})
 	}
-	if err := s.requireScopedCandidate(ctx, "_integration_webhook_subscriptions", "subscription_key", workspaceID, key); err != nil {
+	if err := s.requireScopedCandidate(ctx, "_integration_webhook_subscriptions", "subscription_key", tenantID, key); err != nil {
 		return err
 	}
-	where, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "", "", query.Equal("subscription_key", strings.TrimSpace(key)))
+	where, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "", "", query.Equal("subscription_key", strings.TrimSpace(key)))
 	if err != nil {
 		return err
 	}
@@ -180,28 +180,28 @@ func (s *ManagementStore) DeleteWebhookSubscription(ctx context.Context, workspa
 	return nil
 }
 
-func (s *ManagementStore) DisableWebhookSubscription(ctx context.Context, workspaceID, key, _ string) (integrationsdk.WebhookSubscription, error) {
-	if err := requireAllDataScope(ctx, strings.TrimSpace(workspaceID)); err != nil {
+func (s *ManagementStore) DisableWebhookSubscription(ctx context.Context, tenantID, key, _ string) (integrationsdk.WebhookSubscription, error) {
+	if err := requireAllDataScope(ctx, strings.TrimSpace(tenantID)); err != nil {
 		return integrationsdk.WebhookSubscription{}, err
 	}
 	if s.transactions != nil {
 		var value integrationsdk.WebhookSubscription
 		err := s.withTransaction(ctx, func(store *ManagementStore) error {
 			var operationErr error
-			value, operationErr = store.DisableWebhookSubscription(ctx, workspaceID, key, "")
+			value, operationErr = store.DisableWebhookSubscription(ctx, tenantID, key, "")
 			return operationErr
 		})
 		return value, err
 	}
-	if _, err := s.getWebhookSubscription(ctx, workspaceID, key); err != nil {
+	if _, err := s.getWebhookSubscription(ctx, tenantID, key); err != nil {
 		return integrationsdk.WebhookSubscription{}, err
 	}
 	now := ownerNow()
-	where, err := scopedWhere(ctx, strings.TrimSpace(workspaceID), "", "", query.Equal("subscription_key", strings.TrimSpace(key)))
+	where, err := scopedWhere(ctx, strings.TrimSpace(tenantID), "", "", query.Equal("subscription_key", strings.TrimSpace(key)))
 	if err != nil {
 		return integrationsdk.WebhookSubscription{}, err
 	}
-	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_webhook_subscriptions").Set("status", "disabled").Set("disabled_at", timestampMillis(now)).Set("updated_at", timestampMillis(now)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, strings.TrimSpace(workspaceID), "_integration_webhook_subscriptions", ownerID("webhook_subscription_", workspaceID, key)), where)).Build()
+	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_webhook_subscriptions").Set("status", "disabled").Set("disabled_at", timestampMillis(now)).Set("updated_at", timestampMillis(now)).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, strings.TrimSpace(tenantID), "_integration_webhook_subscriptions", ownerID("webhook_subscription_", tenantID, key)), where)).Build()
 	if err != nil {
 		return integrationsdk.WebhookSubscription{}, err
 	}
@@ -212,5 +212,5 @@ func (s *ManagementStore) DisableWebhookSubscription(ctx context.Context, worksp
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return integrationsdk.WebhookSubscription{}, fmt.Errorf("Integration webhook subscription %q was not found", key)
 	}
-	return s.getWebhookSubscription(ctx, workspaceID, key)
+	return s.getWebhookSubscription(ctx, tenantID, key)
 }

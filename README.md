@@ -57,7 +57,7 @@ and `_subject_steps` tables must set
 `INTEGRATION_SUBJECT_LIFECYCLE_PERSISTENCE=shared`; startup verifies those
 tables before binding. Integration never creates a private fallback table or
 dual-writes erasure state.
-The executable composes Google Workspace and Microsoft 365 through the public
+The executable composes Google Tenant and Microsoft 365 through the public
 Connectors module. Its host transport permits only their official HTTPS API
 domains, bounds responses, injects secret fields at dispatch, and refuses
 redirects. Module hosts continue to provide their own cipher and transport.
@@ -66,11 +66,11 @@ Public web access is opt-in through `INTEGRATION_WEB_PROXY_ORIGIN`, an exact
 llm-proxy origin (HTTPS, or explicitly configured loopback HTTP). This adds the
 independent `web/llm_proxy` Provider with a separate transport permitting only
 POST `/tool/web_search` and `/tool/web_fetch_jina`. It does not widen the work
-account transport. Register a workspace service connection with the matching
+account transport. Register a tenant service connection with the matching
 `base_url`, `allowed_source_hosts` (1–16 exact public DNS hosts), optional
 `processor` (`base` or `pro`) and `timeout_seconds` (1–60, default 40), and an
 encrypted `api_token` containing a raw Passport token. Account registration and
-current workspace list/read permissions remain required; an empty OAuth scope
+current tenant list/read permissions remain required; an empty OAuth scope
 rule is not anonymous access. The Provider has no free connection probe.
 Proxy credentials never come from model arguments, cookies or browser sessions.
 The host bounds request/response bytes, refuses redirects and disables POST
@@ -100,10 +100,10 @@ an administrator's actual external account; application code cannot manufacture
 valid third-party client credentials.
 
 The authenticated product starts `OAuthAuthorizations.StartOAuthAuthorization`
-for the current user and personal/workspace scope, navigates to the one-time
+for the current user and personal/tenant scope, navigates to the one-time
 `authorization_url`, and sends the returned `state` and `code` (or OAuth denial)
 through `CompleteOAuthAuthorization`. Integration keeps the PKCE verifier
-encrypted and state hashed, binds the callback to the current user/workspace,
+encrypted and state hashed, binds the callback to the current user/tenant,
 and persists a one-time exchange claim before contacting the Provider. The
 callback URI is a product page that forwards to the authenticated callback API;
 the SaaS backend is a service-token API, not an anonymous OAuth callback page.
@@ -152,7 +152,7 @@ ports; the protocol codec imports only public Connector SDK write contracts.
 Credential/configuration resolution and ORM writes remain owner infrastructure.
 There is no Provider implementation import, account-store copy or new migration.
 
-The invocation identity binds workspace, actor and stable host RequestID; the
+The invocation identity binds tenant, actor and stable host RequestID; the
 fingerprint binds exact account revision, operation contract and canonical typed
 payload. Claims use the existing `_integration_invocations` primary key. Terminal
 updates match the original claim metadata and running state. Repeated, failed,

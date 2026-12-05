@@ -106,14 +106,14 @@ func decodeRoutedWebhookEnvelope(raw json.RawMessage) (routedWebhookEnvelope, er
 }
 
 type routedWebhookTarget struct {
-	workspaceID, connectionKey string
+	tenantID, connectionKey string
 }
 
 func (s *RoutedWebhookStore) AcceptRoutedWebhook(ctx context.Context, request integrationsdk.WebhookRequest) (integrationsdk.RoutedWebhookReceipt, error) {
 	if err := request.Validate(); err != nil {
 		return integrationsdk.RoutedWebhookReceipt{}, err
 	}
-	connection, err := s.delivery.connection(ctx, integrationmodel.DeliveryRequest{WorkspaceID: request.WorkspaceID, ConnectorKey: request.ConnectorKey, ConnectionKey: request.ConnectionKey})
+	connection, err := s.delivery.connection(ctx, integrationmodel.DeliveryRequest{TenantID: request.TenantID, ConnectorKey: request.ConnectorKey, ConnectionKey: request.ConnectionKey})
 	if err != nil {
 		return integrationsdk.RoutedWebhookReceipt{}, err
 	}
@@ -125,13 +125,13 @@ func (s *RoutedWebhookStore) AcceptRoutedWebhook(ctx context.Context, request in
 	if !ok {
 		return integrationsdk.RoutedWebhookReceipt{}, fmt.Errorf("Integration provider %s/%s does not support routed webhooks", connection.ConnectorKey, connection.ProviderKey)
 	}
-	secrets, err := s.delivery.secrets.ResolveSecretReferences(ctx, request.WorkspaceID, connection.SecretRefs)
+	secrets, err := s.delivery.secrets.ResolveSecretReferences(ctx, request.TenantID, connection.SecretRefs)
 	if err != nil {
 		return integrationsdk.RoutedWebhookReceipt{}, err
 	}
 	verified, err := verifier.VerifyWebhook(ctx, connector.VerifyWebhookRequest{
 		ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey,
-		Connection: connector.Connection{Key: connection.Key, WorkspaceID: connection.WorkspaceID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs},
+		Connection: connector.Connection{Key: connection.Key, TenantID: connection.TenantID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Status: connection.Status, Config: connection.Config, SecretRefs: connection.SecretRefs},
 		Headers:    request.Headers, Query: request.Query, Secrets: secrets, Body: append([]byte(nil), request.Body...), ReceivedAt: request.ReceivedAt,
 	})
 	if err != nil {
@@ -161,9 +161,9 @@ func (s *RoutedWebhookStore) AcceptRoutedWebhook(ctx context.Context, request in
 	}
 	defer func() { _ = tx.Rollback() }()
 	insert, args, err := query.NewInsertBuilder(s.dialect, providerInboxTable).
-		Columns("workspace_id", "connector_key", "provider_key", "ingress_connection_key", "external_id", "route_kind", "route_hash", "route_bucket", "payload_json", "status", "routed_count", "received_at", "published_at", "updated_at").
-		Values(connection.WorkspaceID, connection.ConnectorKey, connection.ProviderKey, connection.Key, externalID, routeKind, routeHash, routeBucket, string(envelope.Data), "received", 0, now.UnixMilli(), publishedAt, now.UnixMilli()).
-		OnConflictDoNothing("workspace_id", "provider_key", "ingress_connection_key", "external_id").Build()
+		Columns("tenant_id", "connector_key", "provider_key", "ingress_connection_key", "external_id", "route_kind", "route_hash", "route_bucket", "payload_json", "status", "routed_count", "received_at", "published_at", "updated_at").
+		Values(connection.TenantID, connection.ConnectorKey, connection.ProviderKey, connection.Key, externalID, routeKind, routeHash, routeBucket, string(envelope.Data), "received", 0, now.UnixMilli(), publishedAt, now.UnixMilli()).
+		OnConflictDoNothing("tenant_id", "provider_key", "ingress_connection_key", "external_id").Build()
 	if err != nil {
 		return integrationsdk.RoutedWebhookReceipt{}, err
 	}
@@ -175,7 +175,7 @@ func (s *RoutedWebhookStore) AcceptRoutedWebhook(ctx context.Context, request in
 		return integrationsdk.RoutedWebhookReceipt{ExternalID: externalID, Duplicate: true}, nil
 	}
 	lookup, lookupArgs, err := query.NewSelectBuilder(s.dialect, providerInboxTable).Columns("id").Where(query.And(
-		query.Equal("workspace_id", connection.WorkspaceID), query.Equal("provider_key", connection.ProviderKey),
+		query.Equal("tenant_id", connection.TenantID), query.Equal("provider_key", connection.ProviderKey),
 		query.Equal("ingress_connection_key", connection.Key), query.Equal("external_id", externalID),
 	)).Limit(1).Build()
 	if err != nil {
@@ -191,11 +191,11 @@ func (s *RoutedWebhookStore) AcceptRoutedWebhook(ctx context.Context, request in
 		digest := providerAccountRouteDigest(connection.ConnectorKey, connection.ProviderKey, route.Kind, route.Value)
 		currentHash := hex.EncodeToString(digest[:])
 		routeQuery, routeArgs, buildErr := query.NewSelectBuilder(s.dialect, providerAccountRouteTable).
-			Columns("workspace_id", "connection_key").
+			Columns("tenant_id", "connection_key").
 			Where(query.And(
 				query.Equal("connector_key", connection.ConnectorKey), query.Equal("provider_key", connection.ProviderKey),
 				query.Equal("route_kind", route.Kind), query.Equal("route_hash", currentHash), query.Equal("route_bucket", int(digest[0])), query.Equal("status", "active"),
-			)).OrderBy(query.Ascending("workspace_id"), query.Ascending("connection_key")).Limit(1001).Build()
+			)).OrderBy(query.Ascending("tenant_id"), query.Ascending("connection_key")).Limit(1001).Build()
 		if buildErr != nil {
 			return integrationsdk.RoutedWebhookReceipt{}, buildErr
 		}
@@ -205,11 +205,11 @@ func (s *RoutedWebhookStore) AcceptRoutedWebhook(ctx context.Context, request in
 		}
 		for rows.Next() {
 			var target routedWebhookTarget
-			if err = rows.Scan(&target.workspaceID, &target.connectionKey); err != nil {
+			if err = rows.Scan(&target.tenantID, &target.connectionKey); err != nil {
 				_ = rows.Close()
 				return integrationsdk.RoutedWebhookReceipt{}, err
 			}
-			targetsByIdentity[target.workspaceID+"\x00"+target.connectionKey] = target
+			targetsByIdentity[target.tenantID+"\x00"+target.connectionKey] = target
 			if len(targetsByIdentity) > 1000 {
 				_ = rows.Close()
 				return integrationsdk.RoutedWebhookReceipt{}, fmt.Errorf("Integration routed webhook target limit exceeded")
@@ -226,8 +226,8 @@ func (s *RoutedWebhookStore) AcceptRoutedWebhook(ctx context.Context, request in
 		targets = append(targets, target)
 	}
 	sort.Slice(targets, func(i, j int) bool {
-		if targets[i].workspaceID != targets[j].workspaceID {
-			return targets[i].workspaceID < targets[j].workspaceID
+		if targets[i].tenantID != targets[j].tenantID {
+			return targets[i].tenantID < targets[j].tenantID
 		}
 		return targets[i].connectionKey < targets[j].connectionKey
 	})
@@ -236,20 +236,20 @@ func (s *RoutedWebhookStore) AcceptRoutedWebhook(ctx context.Context, request in
 	}
 	routed := 0
 	for _, target := range targets {
-		ownerUserID, ownerErr := connectionOwnerUserID(ctx, tx, s.dialect, target.workspaceID, target.connectionKey)
+		ownerUserID, ownerErr := connectionOwnerUserID(ctx, tx, s.dialect, target.tenantID, target.connectionKey)
 		if ownerErr != nil {
 			return integrationsdk.RoutedWebhookReceipt{}, ownerErr
 		}
 		for _, event := range envelope.Events {
-			if _, eventErr := insertProviderEvent(ctx, tx, s.dialect, s.subjectLifecycle, target.workspaceID, connection.ConnectorKey, connection.ProviderKey, target.connectionKey, ownerUserID, event, true, now); eventErr != nil {
+			if _, eventErr := insertProviderEvent(ctx, tx, s.dialect, s.subjectLifecycle, target.tenantID, connection.ConnectorKey, connection.ProviderKey, target.connectionKey, ownerUserID, event, true, now); eventErr != nil {
 				return integrationsdk.RoutedWebhookReceipt{}, eventErr
 			}
 		}
-		sequences, wakeErr := wakeProviderTasksWithSequences(ctx, tx, s.dialect, s.subjectLifecycle, target.workspaceID, target.connectionKey, envelope.WakeTasks, now)
+		sequences, wakeErr := wakeProviderTasksWithSequences(ctx, tx, s.dialect, s.subjectLifecycle, target.tenantID, target.connectionKey, envelope.WakeTasks, now)
 		if wakeErr != nil {
 			return integrationsdk.RoutedWebhookReceipt{}, wakeErr
 		}
-		if err := recordProviderWakeReceipts(ctx, tx, s.dialect, target.workspaceID, target.connectionKey, connection.ConnectorKey, connection.ProviderKey, inboxID, publishedAt, now, sequences); err != nil {
+		if err := recordProviderWakeReceipts(ctx, tx, s.dialect, target.tenantID, target.connectionKey, connection.ConnectorKey, connection.ProviderKey, inboxID, publishedAt, now, sequences); err != nil {
 			return integrationsdk.RoutedWebhookReceipt{}, err
 		}
 		if len(sequences) > 0 {
@@ -262,7 +262,7 @@ func (s *RoutedWebhookStore) AcceptRoutedWebhook(ctx context.Context, request in
 	}
 	update, args, err := query.NewUpdateBuilder(s.dialect, providerInboxTable).
 		Set("status", status).Set("routed_count", routed).Set("updated_at", now.UnixMilli()).
-		Where(query.And(query.Equal("workspace_id", connection.WorkspaceID), query.Equal("id", inboxID), query.Equal("status", "received"))).Build()
+		Where(query.And(query.Equal("tenant_id", connection.TenantID), query.Equal("id", inboxID), query.Equal("status", "received"))).Build()
 	if err != nil {
 		return integrationsdk.RoutedWebhookReceipt{}, err
 	}

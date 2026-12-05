@@ -9,16 +9,16 @@ import (
 	"github.com/domainry/domainry-orm/query"
 )
 
-func scopedWhere(ctx context.Context, workspaceID, ownerUserColumn, ownerOrgColumn string, additional ...query.Predicate) (query.Predicate, error) {
-	workspaceID = strings.TrimSpace(workspaceID)
-	predicates := []query.Predicate{query.Equal("workspace_id", workspaceID)}
+func scopedWhere(ctx context.Context, tenantID, ownerUserColumn, ownerOrgColumn string, additional ...query.Predicate) (query.Predicate, error) {
+	tenantID = strings.TrimSpace(tenantID)
+	predicates := []query.Predicate{query.Equal("tenant_id", tenantID)}
 	scope, scoped := integrationmodel.AccessScopeFromContext(ctx)
 	if scoped {
 		if !scope.Valid() {
 			return nil, fmt.Errorf("Integration access scope is invalid")
 		}
-		if scope.WorkspaceID != workspaceID {
-			return nil, fmt.Errorf("Integration access workspace does not match the query workspace")
+		if scope.TenantID != tenantID {
+			return nil, fmt.Errorf("Integration access tenant does not match the query tenant")
 		}
 		if !scope.Unrestricted || scope.DeniedAll || len(scope.DeniedUserIDs) != 0 || len(scope.DeniedOrgIDs) != 0 {
 			predicates = append(predicates, scopeDataPredicate(scope, ownerUserColumn, ownerOrgColumn))
@@ -68,7 +68,7 @@ func scopeDataPredicate(scope integrationmodel.AccessScope, ownerUserColumn, own
 	}
 	if result == nil {
 		// `all` is intentionally represented by the absence of a data-range
-		// predicate. The caller still supplies the mandatory workspace clause.
+		// predicate. The caller still supplies the mandatory tenant clause.
 		return query.AlwaysTrue()
 	}
 	return result
@@ -81,7 +81,7 @@ func scopeOwner(ctx context.Context, fallbackActorID string) (actorID, ownerOrgI
 	return strings.TrimSpace(fallbackActorID), ""
 }
 
-func requireAllDataScope(ctx context.Context, workspaceID string) error {
+func requireAllDataScope(ctx context.Context, tenantID string) error {
 	scope, scoped := integrationmodel.AccessScopeFromContext(ctx)
 	if !scoped {
 		return nil
@@ -89,9 +89,9 @@ func requireAllDataScope(ctx context.Context, workspaceID string) error {
 	if !scope.Valid() {
 		return fmt.Errorf("Integration access scope is invalid")
 	}
-	workspaceID = strings.TrimSpace(workspaceID)
-	if scope.WorkspaceID != workspaceID {
-		return fmt.Errorf("Integration access workspace does not match the mutation workspace")
+	tenantID = strings.TrimSpace(tenantID)
+	if scope.TenantID != tenantID {
+		return fmt.Errorf("Integration access tenant does not match the mutation tenant")
 	}
 	if !scope.Unrestricted || scope.DeniedAll || len(scope.DeniedUserIDs) != 0 || len(scope.DeniedOrgIDs) != 0 {
 		return fmt.Errorf("Integration management mutations require all data scope")

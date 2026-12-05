@@ -8,8 +8,8 @@ import (
 func oauthStatements(r modulehost.Dialect) ([]string, error) {
 	var result []string
 	for _, builder := range []*ormschema.TableBuilder{
-		table(r, IntegrationOAuthApplicationsTable, scope("workspace_id"), scope("application_key"), text("application_json"), text("client_ciphertext"), timestamp("updated_at")).Unique("workspace_id", "application_key"),
-		table(r, IntegrationOAuthSessionsTable, scope("session_id"), scope("workspace_id"), scope("user_id"), scope("application_key"), timestamp("application_revision"), key("state_hash"), key("status"), text("session_json"), text("verifier_ciphertext"), timestamp("expires_at"), optionalTimestamp("exchange_deadline"), timestamp("created_at"), timestamp("updated_at")).Unique("session_id").Unique("state_hash"),
+		table(r, IntegrationOAuthApplicationsTable, scope("tenant_id"), scope("application_key"), text("application_json"), text("client_ciphertext"), timestamp("updated_at")).Unique("tenant_id", "application_key"),
+		table(r, IntegrationOAuthSessionsTable, scope("session_id"), scope("tenant_id"), scope("user_id"), scope("application_key"), timestamp("application_revision"), key("state_hash"), key("status"), text("session_json"), text("verifier_ciphertext"), timestamp("expires_at"), optionalTimestamp("exchange_deadline"), timestamp("created_at"), timestamp("updated_at")).Unique("session_id").Unique("state_hash"),
 	} {
 		statement, _, err := builder.Build()
 		if err != nil {

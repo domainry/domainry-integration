@@ -47,7 +47,7 @@ func TestServiceOwnsDeploymentNeutralValidation(t *testing.T) {
 	if _, err := service.Accept(t.Context(), integrationmodel.DeliveryRequest{Payload: []byte(`{}`)}); err == nil {
 		t.Fatal("invalid delivery accepted")
 	}
-	valid := integrationmodel.DeliveryRequest{MessageID: "message", DeduplicationKey: "dedupe", WorkspaceID: "workspace", ConnectorKey: "crm", Operation: "upsert", Payload: []byte(`{}`)}
+	valid := integrationmodel.DeliveryRequest{MessageID: "message", DeduplicationKey: "dedupe", TenantID: "tenant", ConnectorKey: "crm", Operation: "upsert", Payload: []byte(`{}`)}
 	if _, err := service.Accept(t.Context(), valid); err != nil {
 		t.Fatal(err)
 	}
