@@ -28,6 +28,7 @@ import (
 )
 
 type Options struct {
+	InstallReleaseCheck          func(func(context.Context, string, string, string, string, []string) string)
 	captureConfigError           error
 	DevelopmentCapture           *DevelopmentCapture
 	ConnectorCatalog             connector.DefinitionCatalog
@@ -182,6 +183,13 @@ func OpenHosted(ctx context.Context, application integrationsdk.ApplicationRef, 
 	)
 	management := integrationpersistence.NewManagementStore(host.Database(), host.Dialect(), cipher, delivery, subjectLifecyclePersistence)
 	management.ConfigureProviderStreamChangeNotifier(workers)
+	if options.InstallReleaseCheck != nil {
+		if policy != nil {
+			options.InstallReleaseCheck(func(context.Context, string, string, string, string, []string) string { return "development_only" })
+		} else {
+			options.InstallReleaseCheck(management.ReleaseCheck)
+		}
+	}
 	if !policy.Offline() && strings.TrimSpace(options.GoogleQuotaProjectID) != "" {
 		quotaObserver, quotaErr := googlequota.New(ctx, googlequota.Config{
 			ProjectID: options.GoogleQuotaProjectID, Services: options.GoogleQuotaServices,

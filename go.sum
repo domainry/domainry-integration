@@ -10,8 +10,12 @@ github.com/domainry/domainry-connector-sdk v0.1.30 h1:v7IYhRIeWqqLVI35qvAlUyU17Q
 github.com/domainry/domainry-connector-sdk v0.1.30/go.mod h1:qz3/kdeEmMnQwqa27sAUSQzFkV8SeoxUV5nJqvUMWGw=
 github.com/domainry/domainry-connector-sdk v0.1.31 h1:AcbNQKebuBY4/ad1yVupwGaVz8hT8TqDh4tnOQXL7f8=
 github.com/domainry/domainry-connector-sdk v0.1.31/go.mod h1:qz3/kdeEmMnQwqa27sAUSQzFkV8SeoxUV5nJqvUMWGw=
+github.com/domainry/domainry-connector-sdk v0.1.32 h1:PTjLh3oV3G9gYHBLfOEN9UgGMvqUlQCkAaFtzVm/xao=
+github.com/domainry/domainry-connector-sdk v0.1.32/go.mod h1:qz3/kdeEmMnQwqa27sAUSQzFkV8SeoxUV5nJqvUMWGw=
 github.com/domainry/domainry-connectors v0.1.40 h1:ZT/9g7dzTPbgZLTR/v/2Iv6nFtMxMt17QrHD7e3EhE0=
 github.com/domainry/domainry-connectors v0.1.40/go.mod h1:RFD4Lljkw1ecrPKabw1eGtTejDExG1XxunzYrOe1C5s=
+github.com/domainry/domainry-connectors v0.1.45 h1:DGjtC3+SLVmBLsvgFRfapgk5/SDykY5KaHwG1+437iY=
+github.com/domainry/domainry-connectors v0.1.45/go.mod h1:a4Kzb7g4zwIB/Z5RuDyjEiqDeSXJDSPa9w50anItbAQ=
 github.com/domainry/domainry-foundation v0.2.42 h1:hT41Im3UE1r8fAdDIcXjTeqNv+OE9hLDIcZlD/K2hkk=
 github.com/domainry/domainry-foundation v0.2.42/go.mod h1:bCbrdbJXdUajFikHBusyXbAFmyw6o1da23iZYyqUilo=
 github.com/domainry/domainry-identity-sdk v0.1.67 h1:EN3a4p3pnVYKrOlt8h7UiXb5Aw39hkRNXElpmU7qFpA=

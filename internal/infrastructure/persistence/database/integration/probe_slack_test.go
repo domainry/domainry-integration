@@ -42,7 +42,7 @@ func TestSavedSlackCredentialProbe(t *testing.T) {
 	if _, err = management.UpsertSecret(ctx, "tenant-a", "bot", "admin", sdk.SecretInput{Kind: "token", Value: tr.token}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = management.UpsertConnection(ctx, "tenant-a", "team", "admin", sdk.ConnectionInput{ConnectorKey: "collaboration", ProviderKey: "slack", SecretRefs: map[string]string{"bot_token": "secret:bot"}}); err != nil {
+	if _, err = management.UpsertConnection(ctx, "tenant-a", "team", "admin", sdk.ConnectionInput{Status: "active", ConnectorKey: "collaboration", ProviderKey: "slack", SecretRefs: map[string]string{"bot_token": "secret:bot"}}); err != nil {
 		t.Fatal(err)
 	}
 	if tr.calls != 0 {
@@ -63,6 +63,15 @@ func TestSavedSlackCredentialProbe(t *testing.T) {
 	success, err := probe()
 	if err != nil || success.Receipt.Status != "succeeded" || tr.calls != 2 {
 		t.Fatalf("Slack re-test: %+v %v calls=%d", success.Receipt, err, tr.calls)
+	}
+	check := func(tenant string, requirements ...string) string {
+		return management.ReleaseCheck(ctx, tenant, "team", "collaboration", "slack", requirements)
+	}
+	if got := check("tenant-a"); got != "ready" {
+		t.Fatal("tested active connection rejected", got)
+	}
+	if check("tenant-a", "event:future") == "ready" || check("tenant-b") == "ready" || check("tenant-a", "resource:contact:order") == "ready" || check("tenant-a", "config:bucket") == "ready" || check("tenant-a", "secret:webhook_secret") == "ready" {
+		t.Fatal("unverified resource")
 	}
 	verify := func(input string) sdk.ConnectionTestResult {
 		result, err := management.TestConnection(ctx, "tenant-a", "team", sdk.ConnectionTestRequest{Input: json.RawMessage(input)})
