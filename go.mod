@@ -39,7 +39,7 @@ require (
 )
 
 require (
-	github.com/domainry/domainry-connector-sdk v0.1.33
+	github.com/domainry/domainry-connector-sdk v0.1.34
 	github.com/domainry/domainry-connectors v0.1.50
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
