@@ -92,11 +92,15 @@ func (p *operationsTriggerProbe) Trigger(_ context.Context, request integrations
 }
 
 func TestOperationsStoreOwnsCallWebhookMappingAndRuntimeReceipt(t *testing.T) {
-	for _, kind := range []string{"", "contact"} {
+	for _, kind := range []string{"", "contact", "create"} {
 		t.Run("mapping_"+kind, func(t *testing.T) { exerciseMapping(t, kind) })
 	}
 }
 func exerciseMapping(t *testing.T, kind string) {
+	path, wantRecord := "contact.id", "contact-1"
+	if kind == "create" {
+		kind, path, wantRecord = "", "", ""
+	}
 	database, err := sql.Open("sqlite", "file:integration-operations?mode=memory&cache=shared")
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +139,7 @@ func exerciseMapping(t *testing.T, kind string) {
 	if err := requirements.SynchronizeEventMappings(t.Context(), []integrationmodel.EventMappingRequirement{{
 		Key: "contact-change", TenantID: "tenant-a", Provider: "probe", ConnectionKey: "primary",
 		EventType: "contact.changed", CommandPrefix: "contact.", TargetType: "action", ObjectKey: "contact",
-		ResourceKind: kind, RecordIDPath: "contact.id", ActionKey: "sync", ActionInput: map[string]string{"name": "contact.name"},
+		ResourceKind: kind, RecordIDPath: path, ActionKey: "sync", ActionInput: map[string]string{"name": "contact.name"},
 		EventFields: []integrationmodel.EventFieldRequirement{{Path: "contact.id", Type: "text", Required: true}, {Path: "contact.name", Type: "text"}, {Path: "command", Type: "text"}},
 		Payload:     map[string]any{"source": "webhook"}, Enabled: true,
 	}}); err != nil {
@@ -161,7 +165,8 @@ func exerciseMapping(t *testing.T, kind string) {
 		t.Fatalf("future invocations=%#v err=%v", future, err)
 	}
 
-	wantRecord := "contact-1"
+	var bindAfterArrival func()
+
 	if kind != "" {
 		wantRecord = "record-92"
 		link := integrationsdk.ResourceLink{Object: "contact", Record: wantRecord, Kind: kind, External: "contact-1", Actor: "admin", Source: "sync"}
@@ -170,37 +175,39 @@ func exerciseMapping(t *testing.T, kind string) {
 			_, e := delivery.Accept(t.Context(), integrationmodel.DeliveryRequest{Operation: integrationsdk.ResourceLinkOperation, MessageID: "resource:" + id, TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "primary", Payload: raw})
 			return e
 		}
-		for _, id := range []string{"one", "one"} {
-			if e := commit(id); e != nil {
+		bindAfterArrival = func() {
+			for _, id := range []string{"one", "one"} {
+				if e := commit(id); e != nil {
+					t.Fatal(e)
+				}
+			}
+			link.Record = "other"
+			if commit("one") == nil || commit("two") == nil {
+				t.Fatal("accepted conflicting owner")
+			}
+			link.Record = wantRecord
+			link.Release = true
+			if e := commit("three"); e != nil {
 				t.Fatal(e)
 			}
-		}
-		link.Record = "other"
-		if commit("one") == nil || commit("two") == nil {
-			t.Fatal("accepted conflicting owner")
-		}
-		link.Record = wantRecord
-		link.Release = true
-		if e := commit("three"); e != nil {
-			t.Fatal(e)
-		}
-		link.Release = false
-		if e := commit("one"); e != nil {
-			t.Fatal(e)
-		}
-		v, e := delivery.lookupResource(t.Context(), database, "tenant-a", "primary", resourceHash("probe", kind, "contact-1"))
-		if e != nil || v.Status != "released" || v.Revision != 2 {
-			t.Fatal(v, e)
-		}
-		if e := commit("four"); e != nil {
-			t.Fatal(e)
-		}
-		link.Kind = "invoice"
-		link.External = "invoice-3"
-		link.ParentKind = kind
-		link.Parent = "contact-1"
-		if e := commit("child"); e != nil {
-			t.Fatal(e)
+			link.Release = false
+			if e := commit("one"); e != nil {
+				t.Fatal(e)
+			}
+			v, e := delivery.lookupResource(t.Context(), database, "tenant-a", "primary", resourceHash("probe", kind, "contact-1"))
+			if e != nil || v.Status != "released" || v.Revision != 2 {
+				t.Fatal(v, e)
+			}
+			if e := commit("four"); e != nil {
+				t.Fatal(e)
+			}
+			link.Kind = "invoice"
+			link.External = "invoice-3"
+			link.ParentKind = kind
+			link.Parent = "contact-1"
+			if e := commit("child"); e != nil {
+				t.Fatal(e)
+			}
 		}
 	}
 	webhook := integrationmodel.WebhookRequest{TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "primary", Body: []byte(`{}`), ReceivedAt: time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC)}
@@ -212,6 +219,21 @@ func exerciseMapping(t *testing.T, kind string) {
 	}
 	if trigger.calls != 0 {
 		t.Fatalf("webhook acceptance must not synchronously trigger Runtime: calls=%d", trigger.calls)
+	}
+	if bindAfterArrival != nil {
+		count, e := store.ProcessDueEvents(t.Context(), "early", 10)
+		if count != 1 || e != nil || trigger.calls != 0 {
+			t.Fatal(count, e, trigger.calls)
+		}
+		var status string
+		var attempts int
+		if e = database.QueryRowContext(t.Context(), "SELECT status,attempt_count FROM _integration_events LIMIT 1").Scan(&status, &attempts); e != nil || status != "awaiting_resource" || attempts != 0 {
+			t.Fatal(e, status, attempts)
+		}
+		if count, e = store.ProcessDueEvents(t.Context(), "idle", 10); count != 0 || e != nil {
+			t.Fatal(count, e)
+		}
+		bindAfterArrival()
 	}
 	processed, err := store.ProcessDueEvents(t.Context(), "worker-1", 10)
 	if err != nil || processed != 1 {

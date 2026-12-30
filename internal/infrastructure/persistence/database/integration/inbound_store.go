@@ -360,7 +360,7 @@ func (s *OperationsStore) processEvent(ctx context.Context, event integrationmod
 			return event, err
 		}
 		if target.Status != "active" || target.Object != objectKey {
-			return s.updateEventStatus(ctx, event, "failed", "resource_link_pending")
+			return s.updateEventStatus(ctx, event, "awaiting_resource", "resource_link_pending")
 		}
 		if target.Parent != "" {
 			parent, e := s.delivery.lookupResource(ctx, s.database, event.TenantID, mapping.ConnectionKey, target.Parent)
@@ -368,7 +368,7 @@ func (s *OperationsStore) processEvent(ctx context.Context, event integrationmod
 				return event, e
 			}
 			if parent.Status != "active" || parent.Record != target.Record || parent.Object != target.Object {
-				return s.updateEventStatus(ctx, event, "failed", "resource_parent_pending")
+				return s.updateEventStatus(ctx, event, "awaiting_resource", "resource_parent_pending")
 			}
 		}
 		recordID = target.Record
@@ -518,6 +518,11 @@ func (s *OperationsStore) eventStatusMutation(event integrationmodel.Event, stat
 	finalStatus := status
 	attempt := event.AttemptCount
 	nextRetryAt := int64(0)
+	// A link may commit between lookup and parking. Poll again as a backstop
+	// without consuming delivery attempts; normal wakeup is transactional.
+	if status == "awaiting_resource" {
+		nextRetryAt = now.Add(time.Minute).UnixMilli()
+	}
 	if status == "failed" {
 		attempt++
 		if attempt >= 5 {

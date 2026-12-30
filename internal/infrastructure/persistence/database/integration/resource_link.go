@@ -102,5 +102,16 @@ func (s *DeliveryStore) commitResource(ctx context.Context, r model.DeliveryRequ
 	if _, e = tx.ExecContext(ctx, stmt, args...); e != nil {
 		return zero, e
 	}
+	if status == "active" {
+		// Re-resolve the signed payload against its mapping before running any
+		// action. Only parked events for this tenant/provider/connection wake.
+		wake, values, err := query.NewUpdateBuilder(s.dialect, "_integration_events").Set("next_retry_at", int64(0)).Where(query.And(query.Equal("tenant_id", r.TenantID), query.Equal("provider", conn.ProviderKey), query.Equal("connection_key", r.ConnectionKey), query.Equal("status", "awaiting_resource"))).Build()
+		if err != nil {
+			return zero, err
+		}
+		if _, err = tx.ExecContext(ctx, wake, values...); err != nil {
+			return zero, err
+		}
+	}
 	return result, tx.Commit()
 }

@@ -22,7 +22,7 @@ func (s *OperationsStore) ProcessDueEvents(ctx context.Context, workerID string,
 	due, args, err := query.NewSelectBuilder(s.dialect, "_integration_events").
 		Columns("event_id", "tenant_id", "status", "fencing_token").
 		Where(query.Or(
-			query.And(query.In("status", "received", "failed"), query.Or(query.Equal("next_retry_at", int64(0)), query.LessThanOrEqual("next_retry_at", nowMillis))),
+			query.And(query.In("status", "received", "failed", "awaiting_resource"), query.Or(query.Equal("next_retry_at", int64(0)), query.LessThanOrEqual("next_retry_at", nowMillis))),
 			query.And(query.Equal("status", "processing"), query.Or(query.Equal("lease_expires_at", int64(0)), query.LessThanOrEqual("lease_expires_at", nowMillis))),
 		)).OrderBy(query.Ascending("received_at")).Limit(limit).Build()
 	if err != nil {
