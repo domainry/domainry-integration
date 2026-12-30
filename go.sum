@@ -6,8 +6,8 @@ github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UF
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1VwoXQT9A3Wy9MM3WgvqSxFWenqJduM=
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-github.com/domainry/domainry-connector-sdk v0.1.32 h1:PTjLh3oV3G9gYHBLfOEN9UgGMvqUlQCkAaFtzVm/xao=
-github.com/domainry/domainry-connector-sdk v0.1.32/go.mod h1:qz3/kdeEmMnQwqa27sAUSQzFkV8SeoxUV5nJqvUMWGw=
+github.com/domainry/domainry-connector-sdk v0.1.33 h1:S1MBMKRJtZpPCNzStiHMTQsj7MgsVnZXmEvLvIoDE/0=
+github.com/domainry/domainry-connector-sdk v0.1.33/go.mod h1:qz3/kdeEmMnQwqa27sAUSQzFkV8SeoxUV5nJqvUMWGw=
 github.com/domainry/domainry-connectors v0.1.50 h1:VQZsbD/7KAIvlFo7CsmP7GtvnOZuXA+R46UDue1j8ho=
 github.com/domainry/domainry-connectors v0.1.50/go.mod h1:a4Kzb7g4zwIB/Z5RuDyjEiqDeSXJDSPa9w50anItbAQ=
 github.com/domainry/domainry-foundation v0.2.42 h1:hT41Im3UE1r8fAdDIcXjTeqNv+OE9hLDIcZlD/K2hkk=

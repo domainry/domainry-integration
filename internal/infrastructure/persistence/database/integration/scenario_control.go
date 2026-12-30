@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	connector "github.com/domainry/domainry-connector-sdk"
+	"sort"
 	"time"
 
 	integrationmodel "github.com/domainry/domainry-integration/internal/domain/integration/model"
@@ -89,7 +90,26 @@ func (s *OperationsStore) ManageScenario(ctx context.Context, tenant, key, comma
 		if err != nil {
 			return nil, capture.ErrDenied
 		}
-		change, _ = json.Marshal(map[string]any{"action": "receive", "inbound": map[string]string{"reference": link.ExternalReference(), "text": link.Label}})
+		inbound := map[string]any{"reference": link.ExternalReference(), "text": link.Label}
+		if len(link.Fields) > 0 {
+			keys := make([]string, 0, len(link.Fields))
+			for field := range link.Fields {
+				keys = append(keys, field)
+			}
+			sort.Strings(keys)
+			answers := make([]map[string]any, 0, len(keys))
+			for _, field := range keys {
+				value := link.Fields[field]
+				kind := "INPUT_TEXT"
+				switch value.(type) {
+				case bool, int, int64, float64, json.Number:
+					kind = "INPUT_NUMBER"
+				}
+				answers = append(answers, map[string]any{"key": field, "label": field, "type": kind, "value": value})
+			}
+			inbound["answers"] = answers
+		}
+		change, _ = json.Marshal(map[string]any{"action": "receive", "inbound": inbound})
 	}
 	if err := unit.Verify(control.ChangeGranted(ctx, key, change, p.Grants(key))); err != nil {
 		return nil, err
