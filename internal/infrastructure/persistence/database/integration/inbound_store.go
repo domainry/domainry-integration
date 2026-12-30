@@ -354,6 +354,24 @@ func (s *OperationsStore) processEvent(ctx context.Context, event integrationmod
 	}
 	if linked, ok := integrationPayloadPath(payload, "_integration_context.linked_record"); ok {
 		recordID = fmt.Sprint(linked)
+	} else if mapping.ResourceKind != "" {
+		target, err := s.delivery.lookupResource(ctx, s.database, event.TenantID, mapping.ConnectionKey, resourceHash(event.Provider, mapping.ResourceKind, recordID))
+		if err != nil {
+			return event, err
+		}
+		if target.Status != "active" || target.Object != objectKey {
+			return s.updateEventStatus(ctx, event, "failed", "resource_link_pending")
+		}
+		if target.Parent != "" {
+			parent, e := s.delivery.lookupResource(ctx, s.database, event.TenantID, mapping.ConnectionKey, target.Parent)
+			if e != nil {
+				return event, e
+			}
+			if parent.Status != "active" || parent.Record != target.Record || parent.Object != target.Object {
+				return s.updateEventStatus(ctx, event, "failed", "resource_parent_pending")
+			}
+		}
+		recordID = target.Record
 	}
 	actionKey := strings.TrimSpace(mapping.ActionKey)
 	if actionKey == "" && strings.TrimSpace(mapping.ActionKeyPath) != "" {

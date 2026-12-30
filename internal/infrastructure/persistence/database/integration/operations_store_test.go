@@ -92,6 +92,11 @@ func (p *operationsTriggerProbe) Trigger(_ context.Context, request integrations
 }
 
 func TestOperationsStoreOwnsCallWebhookMappingAndRuntimeReceipt(t *testing.T) {
+	for _, kind := range []string{"", "contact"} {
+		t.Run("mapping_"+kind, func(t *testing.T) { exerciseMapping(t, kind) })
+	}
+}
+func exerciseMapping(t *testing.T, kind string) {
 	database, err := sql.Open("sqlite", "file:integration-operations?mode=memory&cache=shared")
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +135,7 @@ func TestOperationsStoreOwnsCallWebhookMappingAndRuntimeReceipt(t *testing.T) {
 	if err := requirements.SynchronizeEventMappings(t.Context(), []integrationmodel.EventMappingRequirement{{
 		Key: "contact-change", TenantID: "tenant-a", Provider: "probe", ConnectionKey: "primary",
 		EventType: "contact.changed", CommandPrefix: "contact.", TargetType: "action", ObjectKey: "contact",
-		RecordIDPath: "contact.id", ActionKey: "sync", ActionInput: map[string]string{"name": "contact.name"},
+		ResourceKind: kind, RecordIDPath: "contact.id", ActionKey: "sync", ActionInput: map[string]string{"name": "contact.name"},
 		EventFields: []integrationmodel.EventFieldRequirement{{Path: "contact.id", Type: "text", Required: true}, {Path: "contact.name", Type: "text"}, {Path: "command", Type: "text"}},
 		Payload:     map[string]any{"source": "webhook"}, Enabled: true,
 	}}); err != nil {
@@ -156,6 +161,48 @@ func TestOperationsStoreOwnsCallWebhookMappingAndRuntimeReceipt(t *testing.T) {
 		t.Fatalf("future invocations=%#v err=%v", future, err)
 	}
 
+	wantRecord := "contact-1"
+	if kind != "" {
+		wantRecord = "record-92"
+		link := integrationsdk.ResourceLink{Object: "contact", Record: wantRecord, Kind: kind, External: "contact-1", Actor: "admin", Source: "sync"}
+		commit := func(id string) error {
+			raw, _ := json.Marshal(link)
+			_, e := delivery.Accept(t.Context(), integrationmodel.DeliveryRequest{Operation: integrationsdk.ResourceLinkOperation, MessageID: "resource:" + id, TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "primary", Payload: raw})
+			return e
+		}
+		for _, id := range []string{"one", "one"} {
+			if e := commit(id); e != nil {
+				t.Fatal(e)
+			}
+		}
+		link.Record = "other"
+		if commit("one") == nil || commit("two") == nil {
+			t.Fatal("accepted conflicting owner")
+		}
+		link.Record = wantRecord
+		link.Release = true
+		if e := commit("three"); e != nil {
+			t.Fatal(e)
+		}
+		link.Release = false
+		if e := commit("one"); e != nil {
+			t.Fatal(e)
+		}
+		v, e := delivery.lookupResource(t.Context(), database, "tenant-a", "primary", resourceHash("probe", kind, "contact-1"))
+		if e != nil || v.Status != "released" || v.Revision != 2 {
+			t.Fatal(v, e)
+		}
+		if e := commit("four"); e != nil {
+			t.Fatal(e)
+		}
+		link.Kind = "invoice"
+		link.External = "invoice-3"
+		link.ParentKind = kind
+		link.Parent = "contact-1"
+		if e := commit("child"); e != nil {
+			t.Fatal(e)
+		}
+	}
 	webhook := integrationmodel.WebhookRequest{TenantID: "tenant-a", ConnectorKey: "crm", ConnectionKey: "primary", Body: []byte(`{}`), ReceivedAt: time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC)}
 	for attempt := 0; attempt < 2; attempt++ {
 		receipt, err := store.AcceptWebhook(t.Context(), webhook)
@@ -182,7 +229,7 @@ func TestOperationsStoreOwnsCallWebhookMappingAndRuntimeReceipt(t *testing.T) {
 	if err := database.QueryRowContext(t.Context(), `SELECT execution_json FROM _integration_events WHERE tenant_id=? LIMIT 1`, "tenant-a").Scan(&executionJSON); err != nil || !strings.Contains(executionJSON, `"completed_at":1788134400000`) {
 		t.Fatalf("execution receipt must store completed_at as Unix milliseconds: json=%s err=%v", executionJSON, err)
 	}
-	if trigger.request.Target.ObjectKey != "contact" || trigger.request.Target.RecordID != "contact-1" || trigger.request.Target.ActionKey != "sync" || trigger.request.Target.Input["name"] != "Ada" || trigger.request.Target.Input["source"] != "webhook" {
+	if trigger.request.Target.ObjectKey != "contact" || trigger.request.Target.RecordID != wantRecord || trigger.request.Target.ActionKey != "sync" || trigger.request.Target.Input["name"] != "Ada" || trigger.request.Target.Input["source"] != "webhook" {
 		t.Fatalf("trigger request=%#v", trigger.request)
 	}
 	if trigger.request.MappingRevision == "" || trigger.request.Source.Provider != "probe" || trigger.request.Source.EventType != "contact.changed" || trigger.request.Source.ExternalID != "external-event-1" || trigger.request.Source.ReceivedAt != webhook.ReceivedAt.Format(time.RFC3339Nano) {

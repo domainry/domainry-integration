@@ -21,6 +21,7 @@ func SchemaMigrations(driver, schema string) ([]modulehost.SchemaMigration, erro
 	}
 	renderer := dialect.WithSchema(schema)
 	builders := []*ormschema.TableBuilder{
+		table(renderer, IntegrationResourceTable, scope("tenant_id"), key("connection_key"), key("provider"), key("resource_hash"), integer("revision"), key("message_id"), key("command_hash"), key("object_key"), key("record_id"), key("resource_kind"), key("external_id"), key("parent_hash"), key("actor_id"), key("source_id"), key("status"), timestamp("created_at")).Unique("tenant_id", "connection_key", "resource_hash", "revision").Unique("tenant_id", "message_id"),
 		table(renderer, IntegrationScenarioTable, scope("tenant_id"), key("connection_key"), key("state_key"), integer("revision"), text("value_json"), timestamp("expires_at")).Unique("tenant_id", "connection_key", "state_key"),
 		table(renderer, IntegrationExecutionBoundaryTable, key("installation_key"), key("boundary_hash")).Unique("installation_key"),
 		connectionsTable(renderer), providerAccountRoutesTable(renderer), providerConnectionLeasesTable(renderer), providerInboxTable(renderer), providerMetricWindowsTable(renderer), providerWakeReceiptsTable(renderer), providerRateLimitsTable(renderer), providerRunsTable(renderer),

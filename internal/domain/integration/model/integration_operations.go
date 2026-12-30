@@ -156,6 +156,7 @@ type EventMappingRequirement struct {
 	ObjectKey         string                             `json:"object_key,omitempty"`
 	ObjectKeyPath     string                             `json:"object_key_path,omitempty"`
 	RecordID          string                             `json:"record_id,omitempty"`
+	ResourceKind      string                             `json:"resource_kind,omitempty"`
 	RecordIDPath      string                             `json:"record_id_path,omitempty"`
 	ActionKey         string                             `json:"action_key,omitempty"`
 	ActionKeyPath     string                             `json:"action_key_path,omitempty"`

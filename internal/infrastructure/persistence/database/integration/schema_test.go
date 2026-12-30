@@ -14,7 +14,7 @@ func TestSchemaMigrationsCoverOwnerTables(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s schema: %v", driver, err)
 		}
-		if len(migrations) != 1 || len(migrations[0].Statements) != 42 || migrations[0].Baseline != nil {
+		if len(migrations) != 1 || len(migrations[0].Statements) != 43 || migrations[0].Baseline != nil {
 			t.Fatalf("%s migrations=%#v", driver, migrations)
 		}
 		if ddl := strings.Join(migrations[0].Statements, " "); !strings.Contains(ddl, "idx_integration_capture_expiry") || !strings.Contains(ddl, "capture_expires_at") {

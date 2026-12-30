@@ -15,6 +15,9 @@ func (r EventMappingRequirement) Validate() error {
 			return fmt.Errorf("Integration event mapping %s is required", name)
 		}
 	}
+	if r.ResourceKind != "" && (r.ConnectionKey == "" || r.ObjectKey == "" || r.RecordIDPath == "" || r.RecordID != "") {
+		return fmt.Errorf("invalid linked event target")
+	}
 	switch strings.TrimSpace(r.TargetType) {
 	case "action":
 		if strings.TrimSpace(r.ObjectKeyPath) != "" || strings.TrimSpace(r.ActionKeyPath) != "" {

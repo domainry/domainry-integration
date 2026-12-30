@@ -10,6 +10,7 @@ import (
 
 	connector "github.com/domainry/domainry-connector-sdk"
 	"github.com/domainry/domainry-foundation/entityid"
+	sdk "github.com/domainry/domainry-integration-sdk"
 	"github.com/domainry/domainry-integration-sdk/modulehost"
 	integrationmodel "github.com/domainry/domainry-integration/internal/domain/integration/model"
 	"github.com/domainry/domainry-integration/internal/infrastructure/connectortransport/capture"
@@ -67,6 +68,9 @@ type deliveryConnection struct {
 }
 
 func (s *DeliveryStore) Accept(ctx context.Context, request integrationmodel.DeliveryRequest) (integrationmodel.DeliveryReceipt, error) {
+	if request.Operation == sdk.ResourceLinkOperation {
+		return s.commitResource(ctx, request)
+	}
 	capturing, err := s.capture.Check(request.TenantID, request.ConnectionKey, request.ConnectorKey, "")
 	if err != nil {
 		return integrationmodel.DeliveryReceipt{}, err

@@ -95,6 +95,17 @@ func (s *OperationsStore) ManageScenario(ctx context.Context, tenant, key, comma
 		return nil, err
 	}
 	unit.Scenario.Reply = json.RawMessage(`{"applied":true}`)
+	if link.Record != "" {
+		var snapshot struct{ Events []struct{ ID string } }
+		if json.Unmarshal(unit.Scenario.After, &snapshot) != nil || len(snapshot.Events) == 0 {
+			return nil, capture.ErrDenied
+		}
+		generated := snapshot.Events[len(snapshot.Events)-1].ID
+		if generated == "" {
+			return nil, capture.ErrDenied
+		}
+		unit.Scenario.Reply, _ = json.Marshal(map[string]any{"applied": true, "event_id": generated})
+	}
 	tx, err := s.transactions.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil {
 		return nil, err
@@ -171,9 +182,7 @@ func (s *OperationsStore) attachDevelopmentLink(ctx context.Context, r integrati
 		return nil, err
 	}
 	if len(record) == 0 {
-		if provider == "shopify" || provider == "zoom_webinar" || provider == "typeform" {
-			return nil, capture.ErrDenied
-		}
+
 		return v.Payload, nil
 	}
 	origin, ok := payload["_integration_context"].(map[string]any)
