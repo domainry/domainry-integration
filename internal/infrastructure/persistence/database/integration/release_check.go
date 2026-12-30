@@ -2,8 +2,11 @@ package integration
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	connectorapi "github.com/domainry/domainry-connector-sdk"
 	isdk "github.com/domainry/domainry-integration-sdk"
+	service "github.com/domainry/domainry-integration/internal/domain/integration/service"
 	"github.com/domainry/domainry-integration/internal/infrastructure/persistence/database/schema"
 	"github.com/domainry/domainry-orm/query"
 	"slices"
@@ -37,12 +40,40 @@ func (s *ManagementStore) ReleaseCheck(ctx context.Context, tenant, key, connect
 			return "configuration_missing"
 		}
 	}
+	evidence := []string{}
+	if connector == "payment" && provider == "stripe" {
+		evidence = append(evidence, "live")
+		if !absent(c.Config["probe_price_id"]) {
+			evidence = append(evidence, "price")
+		}
+		if !absent(c.Config["probe_webhook_id"]) {
+			evidence = append(evidence, "webhook")
+		}
+	}
 	for _, r := range requirements {
 		p := strings.Split(r, ":")
 		if len(p) < 2 || p[1] == "" {
 			return "invalid_requirement"
 		}
 		switch p[0] {
+		case "probe":
+			if len(p) != 2 || !(provider == "slack" && p[1] == "workspace" || provider == "s3" && p[1] == "bucket") {
+				return "invalid_requirement"
+			}
+			evidence = append(evidence, p[1])
+		case "oauth":
+			if len(p) != 2 {
+				return "invalid_requirement"
+			}
+			required, ok := connectorapi.ResolveOAuthOperationScopes(a, p[1])
+			if !ok || len(required) == 0 {
+				return "oauth_unknown"
+			}
+			stmt, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("granted_scopes_json").Where(query.And(query.Equal("tenant_id", tenant), query.Equal("connection_key", key), query.Equal("updated_at", timestampMillis(c.UpdatedAt)))).Limit(1).Build()
+			var raw sql.NullString
+			if err != nil || s.database.QueryRowContext(ctx, stmt, args...).Scan(&raw) != nil || !grantMatches(raw, required) {
+				return "oauth_missing_" + p[1]
+			}
 		case "tool":
 			if len(p) != 3 || !toolBound(c.Config, provider, p[1], p[2]) {
 				return "tool_unbound_" + p[1]
@@ -62,6 +93,14 @@ func (s *ManagementStore) ReleaseCheck(ctx context.Context, tenant, key, connect
 				return "missing_" + p[1]
 			}
 		case "event":
+			if provider == "stripe" {
+				events, _ := c.Config["probe_webhook_events"].(string)
+				if !slices.ContainsFunc(strings.Split(events, ","), func(v string) bool { return strings.TrimSpace(v) == p[1] }) {
+					return "webhook_event_unverified"
+				}
+				evidence = append(evidence, "webhook")
+			}
+
 			subscriptions, err := s.ListWebhookSubscriptions(ctx, tenant)
 			if err != nil || !slices.ContainsFunc(subscriptions, func(sub isdk.WebhookSubscription) bool {
 				return sub.Status == "active" && sub.ConnectorKey == connector && sub.ConnectionKey == key && slices.Contains(sub.EventTypes, p[1])
@@ -76,7 +115,7 @@ func (s *ManagementStore) ReleaseCheck(ctx context.Context, tenant, key, connect
 			return "invalid_requirement"
 		}
 	}
-	stmt, args, e := query.NewSelectBuilder(s.dialect, "_integration_invocations").Columns("status", "metadata_json", "updated_at").Where(query.And(query.Equal("tenant_id", tenant), query.Equal("connector_key", connector), query.Equal("provider_key", provider), query.Equal("connection_key", key), query.Equal("operation", connectionTestOperation))).OrderBy(query.Descending("updated_at"), query.Descending("created_at")).Limit(1).Build()
+	stmt, args, e := query.NewSelectBuilder(s.dialect, "_integration_invocations").Columns("status", "metadata_json", "updated_at").Where(query.And(query.Equal("tenant_id", tenant), query.Equal("connector_key", connector), query.Equal("provider_key", provider), query.Equal("connection_key", key), query.Equal("operation", connectionTestOperation))).OrderBy(query.Descending("updated_at"), query.Descending("id")).Limit(1).Build()
 	if e != nil {
 		return "probe_unavailable"
 	}
@@ -89,7 +128,7 @@ func (s *ManagementStore) ReleaseCheck(ctx context.Context, tenant, key, connect
 	if e != nil {
 		return "configuration_changed"
 	}
-	return releaseReceipt(status, raw, c.UpdatedAt, revision, time.Since(time.UnixMilli(at)))
+	return releaseReceipt(status, raw, c.UpdatedAt, revision, time.Since(time.UnixMilli(at)), evidence...)
 }
 
 func absent(v any) bool {
@@ -105,7 +144,7 @@ func absent(v any) bool {
 	}
 	return false
 }
-func releaseReceipt(status, raw, updated, revision string, age time.Duration) string {
+func releaseReceipt(status, raw, updated, revision string, age time.Duration, evidence ...string) string {
 	var m map[string]any
 	if status != "succeeded" || json.Unmarshal([]byte(raw), &m) != nil {
 		return "probe_failed"
@@ -113,8 +152,36 @@ func releaseReceipt(status, raw, updated, revision string, age time.Duration) st
 	if m["connection_updated_at"] != updated || m["credential_revision"] != revision || age < 0 || age > 24*time.Hour {
 		return "probe_stale"
 	}
-	if m["kind"] != nil || m["configuration_only"] == true || m["livemode"] == false || m["unavailable"] != nil || m["check_failure"] != nil {
+	if updated == "" || revision == "" || m["tester_succeeded"] != true {
 		return "external_unverified"
+	}
+	for _, key := range []string{"capture", "kind", "unavailable", "check_failure"} {
+		if _, found := m[key]; found {
+			return "external_unverified"
+		}
+	}
+	for key, expected := range map[string]bool{"external_verified": true, "connected": true, "partial": false, "configuration_only": false, "livemode": true} {
+		if v, found := m[key]; found && v != expected {
+			return "external_unverified"
+		}
+	}
+	for _, resource := range evidence {
+		switch resource {
+		case "workspace", "bucket":
+			if m["resource_check"] != "resource:"+resource {
+				return "unverified_" + resource
+			}
+		case "price", "webhook":
+			if m[resource+"_checked"] != true {
+				return "unverified_" + resource
+			}
+		case "live":
+			if m["livemode"] != true {
+				return "unverified_live"
+			}
+		default:
+			return "invalid_requirement"
+		}
 	}
 	return "ready"
 }
@@ -126,9 +193,9 @@ func (s *ManagementStore) hasBinding(ctx context.Context, tenant, key, provider,
 			return false
 		}
 		owner, err := s.delivery.lookupResource(ctx, s.database, tenant, key, resourceHash(provider, kind, id))
-		return err == nil && owner.Object == object && owner.Status == "active" && owner.Parent == ""
+		return err == nil && owner.Record != "" && owner.Object == object && owner.Status == "active" && owner.Parent == ""
 	}
-	stmt, args, e := query.NewSelectBuilder(s.dialect, schema.IntegrationResourceTable).Columns("resource_hash", "status", "object_key", "parent_hash").Where(query.And(query.Equal("tenant_id", tenant), query.Equal("connection_key", key), query.Equal("provider", provider), query.Equal("resource_kind", kind))).OrderBy(query.Descending("revision")).Build()
+	stmt, args, e := query.NewSelectBuilder(s.dialect, schema.IntegrationResourceTable).Columns("resource_hash", "status", "object_key", "parent_hash", "record_id", "external_id").Where(query.And(query.Equal("tenant_id", tenant), query.Equal("connection_key", key), query.Equal("provider", provider), query.Equal("resource_kind", kind))).OrderBy(query.Descending("revision")).Build()
 	if e != nil {
 		return false
 	}
@@ -139,15 +206,15 @@ func (s *ManagementStore) hasBinding(ctx context.Context, tenant, key, provider,
 	defer rows.Close()
 	seen := map[string]bool{}
 	for rows.Next() {
-		var hash, status, obj, parent string
-		if rows.Scan(&hash, &status, &obj, &parent) != nil {
+		var hash, status, obj, parent, record, external string
+		if rows.Scan(&hash, &status, &obj, &parent, &record, &external) != nil {
 			return false
 		}
 		if seen[hash] {
 			continue
 		}
 		seen[hash] = true
-		if status == "active" && obj == object && parent == "" {
+		if status == "active" && obj == object && parent == "" && record != "" && external != "" && hash == resourceHash(provider, kind, external) {
 			return true
 		}
 	}
@@ -173,4 +240,9 @@ func toolBound(config map[string]any, provider, alias, effect string) bool {
 		return m.Slug != "" && m.Version != "" && (effect == "read" || effect == "write") && m.Effect == effect
 	}
 	return false
+}
+
+func grantMatches(raw sql.NullString, required [][]string) bool {
+	var granted []string
+	return raw.Valid && json.Unmarshal([]byte(raw.String), &granted) == nil && service.OAuthScopeState(granted, true, required) == "ready"
 }

@@ -95,7 +95,9 @@ func (s *OperationsStore) ManageScenario(ctx context.Context, tenant, key, comma
 		return nil, err
 	}
 	unit.Scenario.Reply = json.RawMessage(`{"applied":true}`)
-	if link.Record != "" {
+	// An object-level create has no local target yet. Return the exact
+	// generated event ID for signed delivery and command replay in both modes.
+	if req.Action == "receive" {
 		var snapshot struct{ Events []struct{ ID string } }
 		if json.Unmarshal(unit.Scenario.After, &snapshot) != nil || len(snapshot.Events) == 0 {
 			return nil, capture.ErrDenied

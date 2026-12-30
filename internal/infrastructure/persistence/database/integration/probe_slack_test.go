@@ -67,6 +67,9 @@ func TestSavedSlackCredentialProbe(t *testing.T) {
 	check := func(tenant string, requirements ...string) string {
 		return management.ReleaseCheck(ctx, tenant, "team", "collaboration", "slack", requirements)
 	}
+	if got := check("tenant-a", "probe:workspace"); got != "unverified_workspace" {
+		t.Fatal(got)
+	}
 	if got := check("tenant-a"); got != "ready" {
 		t.Fatal("tested active connection rejected", got)
 	}
@@ -89,6 +92,9 @@ func TestSavedSlackCredentialProbe(t *testing.T) {
 	}
 	if r := verify(`{"expected_workspace_id":"TFIXTURE"}`); r.Receipt.ResultRef != "resource:workspace" || r.Receipt.Status != "succeeded" {
 		t.Fatal("matching team", r.Receipt)
+	}
+	if got := check("tenant-a", "probe:workspace"); got != "ready" {
+		t.Fatal(got)
 	}
 	if tr.calls != 4 {
 		t.Fatal("unexpected Slack requests")

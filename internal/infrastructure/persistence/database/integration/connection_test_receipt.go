@@ -28,6 +28,10 @@ func (s *ManagementStore) recordConnectionTest(ctx context.Context, connection i
 	}
 	summary := map[string]any{"connection_updated_at": connection.UpdatedAt, "credential_revision": revision}
 	facts := integrationmodel.ReadProbeFacts(result.Response)
+	// This is a successful tester invocation, not an attestation of every resource.
+	if probeErr == nil && receipt.Status == integrationsdk.DeliveryStatusSucceeded && !facts.ConfigurationOnly() && !facts.Capture && facts.CheckFailure == "" && (facts.Connected == nil || *facts.Connected) {
+		summary["tester_succeeded"] = true
+	}
 	if facts.PriceChecked {
 		summary["price_checked"] = true
 	}
