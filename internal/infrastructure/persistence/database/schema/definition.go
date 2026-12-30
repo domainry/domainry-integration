@@ -209,7 +209,7 @@ func invocationsTable(r modulehost.Dialect) *ormschema.TableBuilder {
 }
 
 func eventsTable(r modulehost.Dialect) *ormschema.TableBuilder {
-	return table(r, IntegrationEventsTable, scope("event_id"), scope("tenant_id"), scope("provider"), scope("event_type"), scope("external_id"), key("status"), text("payload_json"), key("mapping_key"), key("target_type"), text("execution_json"), opt("error", ormschema.Text()), integer("attempt_count"), optionalTimestamp("next_retry_at"), optionalTimestamp("last_attempt_at"), key("lease_owner"), optionalTimestamp("lease_expires_at"), integer("fencing_token"), timestamp("received_at"), timestamp("updated_at")).Unique("event_id").Unique("tenant_id", "provider", "external_id")
+	return table(r, IntegrationEventsTable, scope("event_id"), scope("tenant_id"), scope("provider"), scope("connection_key"), key("receipt_hash"), scope("event_type"), scope("external_id"), key("status"), text("payload_json"), key("mapping_key"), key("target_type"), text("execution_json"), opt("error", ormschema.Text()), integer("attempt_count"), optionalTimestamp("next_retry_at"), optionalTimestamp("last_attempt_at"), key("lease_owner"), optionalTimestamp("lease_expires_at"), integer("fencing_token"), timestamp("received_at"), timestamp("updated_at")).Unique("event_id").Unique("tenant_id", "provider", "connection_key", "external_id").Unique("tenant_id", "provider", "receipt_hash")
 }
 
 func webhookNoncesTable(r modulehost.Dialect) *ormschema.TableBuilder {

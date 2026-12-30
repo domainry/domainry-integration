@@ -74,6 +74,12 @@ func (s *OperationsStore) AcceptWebhook(ctx context.Context, request integration
 	if err != nil {
 		return integrationmodel.WebhookReceipt{}, err
 	}
+	if s.delivery.capture.Offline() {
+		verified.Payload, err = s.attachDevelopmentLink(ctx, request, connection.ProviderKey, verified)
+		if err != nil {
+			return integrationmodel.WebhookReceipt{}, err
+		}
+	}
 	if err = s.guardInboundSubject(ctx, request, connection.ProviderKey, verified); err != nil {
 		return integrationmodel.WebhookReceipt{}, err
 	}
@@ -94,7 +100,7 @@ func (s *OperationsStore) AcceptWebhook(ctx context.Context, request integration
 }
 
 func (s *OperationsStore) acceptWebhookNonce(ctx context.Context, request integrationmodel.WebhookRequest, nonce string) error {
-	nonce = strings.TrimSpace(nonce)
+	nonce = scenarioHash("nonce", []byte(strings.TrimSpace(nonce)), request.ConnectionKey)
 	now := request.ReceivedAt.UTC()
 	statement, args, err := query.NewInsertBuilder(s.dialect, "_integration_webhook_nonces").Columns("tenant_id", "connector_key", "nonce", "request_timestamp", "created_at", "expires_at").Values(request.TenantID, request.ConnectorKey, nonce, now.UnixMilli(), now.UnixMilli(), now.Add(15*time.Minute).UnixMilli()).Build()
 	if err != nil {
@@ -115,7 +121,7 @@ func (s *OperationsStore) acceptWebhookNonce(ctx context.Context, request integr
 }
 
 func (s *OperationsStore) acceptEvent(ctx context.Context, request integrationmodel.WebhookRequest, providerKey string, verified connector.VerifiedWebhook) (integrationmodel.Event, bool, error) {
-	id, err := entityid.Derive("intevt", "integration.webhook-event", request.TenantID, providerKey, verified.ExternalID)
+	id, err := entityid.Derive("intevt", "integration.webhook-event", request.TenantID, providerKey, request.ConnectionKey, verified.ExternalID)
 	if err != nil {
 		return integrationmodel.Event{}, false, err
 	}
@@ -125,14 +131,26 @@ func (s *OperationsStore) acceptEvent(ctx context.Context, request integrationmo
 	if existing, err := s.GetEvent(ctx, request.TenantID, id); err == nil {
 		return duplicateWebhookEvent(existing, request)
 	}
+	receipt := id
+	// Bind identical signed envelopes to one ingress even if a signing secret was reused.
+	if verified.Security != nil && verified.Security.SignatureVerified && !s.delivery.capture.Offline() {
+		receipt = scenarioHash("signed-webhook", request.Body, verified.ExternalID)
+	}
 	now := request.ReceivedAt.UTC()
-	statement, args, err := query.NewInsertBuilder(s.dialect, "_integration_events").Columns("event_id", "tenant_id", "provider", "event_type", "external_id", "status", "payload_json", "mapping_key", "target_type", "execution_json", "error", "attempt_count", "next_retry_at", "last_attempt_at", "lease_owner", "lease_expires_at", "fencing_token", "received_at", "updated_at").Values(id, request.TenantID, providerKey, verified.EventType, verified.ExternalID, "received", string(verified.Payload), "", "", "{}", nil, 0, int64(0), int64(0), "", int64(0), 0, now.UnixMilli(), now.UnixMilli()).Build()
+	statement, args, err := query.NewInsertBuilder(s.dialect, "_integration_events").Columns("event_id", "tenant_id", "provider", "connection_key", "receipt_hash", "event_type", "external_id", "status", "payload_json", "mapping_key", "target_type", "execution_json", "error", "attempt_count", "next_retry_at", "last_attempt_at", "lease_owner", "lease_expires_at", "fencing_token", "received_at", "updated_at").Values(id, request.TenantID, providerKey, request.ConnectionKey, receipt, verified.EventType, verified.ExternalID, "received", string(verified.Payload), "", "", "{}", nil, 0, int64(0), int64(0), "", int64(0), 0, now.UnixMilli(), now.UnixMilli()).Build()
 	if err != nil {
 		return integrationmodel.Event{}, false, err
 	}
 	if _, err := s.database.ExecContext(ctx, statement, args...); err != nil {
 		if existing, readErr := s.GetEvent(ctx, request.TenantID, id); readErr == nil {
 			return duplicateWebhookEvent(existing, request)
+		}
+		if receipt != id {
+			check, params, e := query.NewSelectBuilder(s.dialect, "_integration_events").Columns("connection_key").Where(query.And(query.Equal("tenant_id", request.TenantID), query.Equal("provider", providerKey), query.Equal("receipt_hash", receipt))).Build()
+			var key string
+			if e == nil && s.database.QueryRowContext(ctx, check, params...).Scan(&key) == nil && key != request.ConnectionKey {
+				return integrationmodel.Event{}, false, fmt.Errorf("Integration webhook event connection mismatch")
+			}
 		}
 		return integrationmodel.Event{}, false, fmt.Errorf("accept Integration event: %w", err)
 	}
@@ -141,7 +159,7 @@ func (s *OperationsStore) acceptEvent(ctx context.Context, request integrationmo
 	return event, true, err
 }
 
-// External IDs are unique per tenant and provider. Never relabel an existing
+// External IDs are unique per tenant, connection and provider. Never relabel an existing
 // receipt with the incoming connection, including on a concurrent insert.
 func duplicateWebhookEvent(event integrationmodel.Event, request integrationmodel.WebhookRequest) (integrationmodel.Event, bool, error) {
 	var payload struct {
@@ -333,6 +351,9 @@ func (s *OperationsStore) processEvent(ctx context.Context, event integrationmod
 		if value, ok := integrationPayloadPath(payload, mapping.RecordIDPath); ok {
 			recordID = strings.TrimSpace(fmt.Sprint(value))
 		}
+	}
+	if linked, ok := integrationPayloadPath(payload, "_integration_context.linked_record"); ok {
+		recordID = fmt.Sprint(linked)
 	}
 	actionKey := strings.TrimSpace(mapping.ActionKey)
 	if actionKey == "" && strings.TrimSpace(mapping.ActionKeyPath) != "" {

@@ -30,14 +30,14 @@ func insertProviderEvent(ctx context.Context, database sqlhost.DBTX, dialect mod
 	if err != nil {
 		return false, err
 	}
-	eventID, err := entityid.Derive("intevt", "integration.provider-event", tenantID, providerKey, externalID)
+	eventID, err := entityid.Derive("intevt", "integration.provider-event", tenantID, providerKey, connectionKey, externalID)
 	if err != nil {
 		return false, err
 	}
 	if err = guardSubjectWrite(ctx, database, dialect, subjectLifecycle, tenantID, subjectFenceReference{"row", "_integration_events", eventID}, subjectFenceReference{"connection", "", connectionKey}); err != nil {
 		return false, err
 	}
-	lookup, values, err := query.NewSelectBuilder(dialect, "_integration_events").Columns("event_id").Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("provider", providerKey), query.Equal("external_id", externalID))).Build()
+	lookup, values, err := query.NewSelectBuilder(dialect, "_integration_events").Columns("event_id").Where(query.And(query.Equal("tenant_id", tenantID), query.Equal("provider", providerKey), query.Equal("connection_key", connectionKey), query.Equal("external_id", externalID))).Build()
 	if err != nil {
 		return false, err
 	}
@@ -49,7 +49,7 @@ func insertProviderEvent(ctx context.Context, database sqlhost.DBTX, dialect mod
 	if lookupErr != sql.ErrNoRows {
 		return false, lookupErr
 	}
-	insert, values, err := query.NewInsertBuilder(dialect, "_integration_events").Columns("event_id", "tenant_id", "provider", "event_type", "external_id", "status", "payload_json", "mapping_key", "target_type", "execution_json", "error", "attempt_count", "next_retry_at", "last_attempt_at", "lease_owner", "lease_expires_at", "fencing_token", "received_at", "updated_at").Values(eventID, tenantID, providerKey, event.EventType, externalID, "received", string(payload), "", "", "{}", nil, 0, int64(0), int64(0), "", int64(0), 0, now.UnixMilli(), now.UnixMilli()).Build()
+	insert, values, err := query.NewInsertBuilder(dialect, "_integration_events").Columns("event_id", "tenant_id", "provider", "connection_key", "receipt_hash", "event_type", "external_id", "status", "payload_json", "mapping_key", "target_type", "execution_json", "error", "attempt_count", "next_retry_at", "last_attempt_at", "lease_owner", "lease_expires_at", "fencing_token", "received_at", "updated_at").Values(eventID, tenantID, providerKey, connectionKey, eventID, event.EventType, externalID, "received", string(payload), "", "", "{}", nil, 0, int64(0), int64(0), "", int64(0), 0, now.UnixMilli(), now.UnixMilli()).Build()
 	if err != nil {
 		return false, err
 	}

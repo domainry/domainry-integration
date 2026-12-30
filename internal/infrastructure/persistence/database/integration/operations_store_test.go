@@ -173,7 +173,7 @@ func TestOperationsStoreOwnsCallWebhookMappingAndRuntimeReceipt(t *testing.T) {
 	if trigger.calls != 1 {
 		t.Fatalf("trigger calls=%d, want 1", trigger.calls)
 	}
-	expectedEventID, _ := entityid.Derive("intevt", "integration.webhook-event", "tenant-a", "probe", "external-event-1")
+	expectedEventID, _ := entityid.Derive("intevt", "integration.webhook-event", "tenant-a", "probe", "primary", "external-event-1")
 	event, err := store.GetEvent(t.Context(), "tenant-a", expectedEventID)
 	if err != nil || event.Status != "processed" || event.Execution == nil || event.Execution.ExecutionID != "action-1" {
 		t.Fatalf("event=%#v err=%v", event, err)

@@ -132,6 +132,9 @@ func (s *SubjectLifecycleStore) subjectEvents(ctx context.Context, tx *sql.Tx, r
 				covered = covered || owned[subjectExternalFence{provider, oauthHash(subject)}]
 			}
 			object, record := mapping.ObjectKey, mapping.RecordID
+			if linked, ok := integrationPayloadPath(payload, "_integration_context.linked_record"); ok {
+				record = fmt.Sprint(linked)
+			}
 			if object == "" && mapping.ObjectKeyPath != "" {
 				v, present := integrationPayloadPath(payload, mapping.ObjectKeyPath)
 				if present {

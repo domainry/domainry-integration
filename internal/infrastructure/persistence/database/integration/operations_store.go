@@ -71,7 +71,7 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 		}
 		if current.Status == "succeeded" {
 			if s.delivery.capture.Offline() {
-				raw, err := s.delivery.replayScenario(ctx, request.TenantID, request.ConnectionKey, invocationID, request.Operation, request.Payload, scenarioActor(request))
+				raw, err := s.delivery.replayScenario(ctx, request.TenantID, request.ConnectionKey, invocationID, request.Operation, request.Payload, scenarioActor(ctx, request))
 				if err != nil {
 					return integrationmodel.ProviderCallResult{}, err
 				}
@@ -127,7 +127,7 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 			return integrationmodel.ProviderCallResult{}, err
 		}
 		if scope.Scenario != nil {
-			if err = s.delivery.loadScenario(ctx, scope, request.Payload, scenarioActor(request)); err != nil {
+			if err = s.delivery.loadScenario(ctx, scope, request.Payload, scenarioActor(ctx, request)); err != nil {
 				return integrationmodel.ProviderCallResult{}, err
 			}
 			err = s.delivery.prepareInvocationWithMetadata(ctx, invocationID, deliveryRequest, connection, scope.Metadata())

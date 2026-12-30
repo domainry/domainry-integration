@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	connector "github.com/domainry/domainry-connector-sdk"
 	"time"
 
 	integrationmodel "github.com/domainry/domainry-integration/internal/domain/integration/model"
@@ -21,7 +22,7 @@ func (s *OperationsStore) ManageScenario(ctx context.Context, tenant, key, comma
 	if !ok || !access.Valid() || access.TenantID != tenant || !access.Unrestricted || access.DeniedAll || len(access.DeniedOrgIDs)+len(access.DeniedUserIDs) > 0 {
 		return nil, capture.ErrDenied
 	}
-	var req struct{ Action, ID string }
+	var req struct{ Action, ID, Target string }
 	if len(input) > 1<<20 || json.Unmarshal(input, &req) != nil || req.Action == "" {
 		return nil, capture.ErrDenied
 	}
@@ -78,7 +79,19 @@ func (s *OperationsStore) ManageScenario(ctx context.Context, tenant, key, comma
 	if err := s.delivery.loadScenario(ctx, unit, input, access.ActorID); err != nil {
 		return nil, err
 	}
-	if err := unit.Verify(control.ChangeGranted(ctx, key, input, p.Grants(key))); err != nil {
+	change := input
+	var link connector.DevelopmentTarget
+	if req.Target != "" {
+		if req.Action != "receive" {
+			return nil, capture.ErrDenied
+		}
+		link, err = connector.ResolveDevelopmentTarget(req.Target, tenant, access.ActorID, key)
+		if err != nil {
+			return nil, capture.ErrDenied
+		}
+		change, _ = json.Marshal(map[string]any{"action": "receive", "inbound": map[string]string{"reference": link.ExternalReference(), "text": link.Label}})
+	}
+	if err := unit.Verify(control.ChangeGranted(ctx, key, change, p.Grants(key))); err != nil {
 		return nil, err
 	}
 	unit.Scenario.Reply = json.RawMessage(`{"applied":true}`)
@@ -96,6 +109,37 @@ func (s *OperationsStore) ManageScenario(ctx context.Context, tenant, key, comma
 			return nil, fmt.Errorf("reset scenario: %w", err)
 		}
 	}
+	if link.Record != "" {
+		resource := developmentResource(link.Object, link.ExternalReference())
+		raw, _ := json.Marshal(link.Record)
+		var existing string
+		where := query.And(query.Equal("tenant_id", tenant), query.Equal("connection_key", key), query.Equal("state_key", resource))
+		check, params, e := query.NewSelectBuilder(s.dialect, scenarioTable).Columns("value_json").Where(where).Build()
+		if e != nil {
+			return nil, e
+		}
+		e = tx.QueryRowContext(ctx, check, params...).Scan(&existing)
+		if e != nil && e != sql.ErrNoRows {
+			return nil, e
+		}
+		if existing != "" && existing != string(raw) {
+			return nil, capture.ErrDenied
+		}
+		stmt, args, e := query.NewDeleteBuilder(s.dialect, scenarioTable).Where(where).Build()
+		if e != nil {
+			return nil, e
+		}
+		if _, e = tx.ExecContext(ctx, stmt, args...); e != nil {
+			return nil, e
+		}
+		stmt, args, e = query.NewInsertBuilder(s.dialect, scenarioTable).Columns("tenant_id", "connection_key", "state_key", "revision", "value_json", "expires_at").Values(tenant, key, resource, link.Version, string(raw), unit.ExpiresAt().UnixMilli()).Build()
+		if e != nil {
+			return nil, e
+		}
+		if _, e = tx.ExecContext(ctx, stmt, args...); e != nil {
+			return nil, e
+		}
+	}
 	if err := s.delivery.commitScenario(ctx, tx, unit); err != nil {
 		return nil, err
 	}
@@ -103,4 +147,43 @@ func (s *OperationsStore) ManageScenario(ctx context.Context, tenant, key, comma
 		return nil, err
 	}
 	return unit.Scenario.Reply, tx.Commit()
+}
+
+func developmentResource(object, external string) string {
+	return "resource-" + scenarioHash("link", []byte(external), object)
+}
+
+func (s *OperationsStore) attachDevelopmentLink(ctx context.Context, r integrationmodel.WebhookRequest, provider string, v connector.VerifiedWebhook) (json.RawMessage, error) {
+	m, found, err := s.eventMapping(ctx, integrationmodel.Event{TenantID: r.TenantID, Provider: provider, EventType: v.EventType, Payload: v.Payload})
+	if err != nil || !found || m.RecordIDPath == "" {
+		return v.Payload, err
+	}
+	var payload map[string]any
+	if json.Unmarshal(v.Payload, &payload) != nil {
+		return nil, capture.ErrDenied
+	}
+	external, ok := integrationPayloadPath(payload, m.RecordIDPath)
+	if !ok {
+		return nil, capture.ErrDenied
+	}
+	record, _, err := s.delivery.readScenario(ctx, r.TenantID, r.ConnectionKey, developmentResource(m.ObjectKey, fmt.Sprint(external)))
+	if err != nil {
+		return nil, err
+	}
+	if len(record) == 0 {
+		if provider == "shopify" || provider == "zoom_webinar" || provider == "typeform" {
+			return nil, capture.ErrDenied
+		}
+		return v.Payload, nil
+	}
+	origin, ok := payload["_integration_context"].(map[string]any)
+	if !ok {
+		return nil, capture.ErrDenied
+	}
+	var id string
+	if json.Unmarshal(record, &id) != nil || id == "" {
+		return nil, capture.ErrDenied
+	}
+	origin["linked_record"] = id
+	return json.Marshal(payload)
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	connector "github.com/domainry/domainry-connector-sdk"
 	integrationmodel "github.com/domainry/domainry-integration/internal/domain/integration/model"
 	"time"
 
@@ -16,12 +17,13 @@ import (
 	"github.com/domainry/domainry-orm/sqlhost"
 )
 
-func scenarioActor(r integrationmodel.ProviderCallRequest) string {
+func scenarioActor(ctx context.Context, r integrationmodel.ProviderCallRequest) string {
 	var content string
 	if r.Content != nil {
 		content = fmt.Sprintf("%x:%s:%s", sha256.Sum256(r.Content.Data), r.Content.SHA256, r.Content.ContentType)
 	}
-	raw, _ := json.Marshal([]any{content, r.ActorID, r.RoleKey, r.Source, r.PersistenceMode, r.GuardedCallSHA256(), r.ExpectedConnection})
+	facts, _ := connector.DevelopmentProjectionFromContext(ctx)
+	raw, _ := json.Marshal([]any{facts, content, r.ActorID, r.RoleKey, r.Source, r.PersistenceMode, r.GuardedCallSHA256(), r.ExpectedConnection})
 	return string(raw)
 }
 
