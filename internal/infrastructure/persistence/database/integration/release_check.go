@@ -43,6 +43,10 @@ func (s *ManagementStore) ReleaseCheck(ctx context.Context, tenant, key, connect
 			return "invalid_requirement"
 		}
 		switch p[0] {
+		case "tool":
+			if len(p) != 3 || !toolBound(c.Config, provider, p[1], p[2]) {
+				return "tool_unbound_" + p[1]
+			}
 		case "config":
 			found := false
 			for _, name := range p[1:] {
@@ -146,6 +150,27 @@ func (s *ManagementStore) hasBinding(ctx context.Context, tenant, key, provider,
 		if status == "active" && obj == object && parent == "" {
 			return true
 		}
+	}
+	return false
+}
+
+func toolBound(config map[string]any, provider, alias, effect string) bool {
+	if alias == "" {
+		return false
+	}
+	switch provider {
+	case "mcp":
+		var names []string
+		raw, err := json.Marshal(config["allowed_tools"])
+		return err == nil && json.Unmarshal(raw, &names) == nil && slices.Contains(names, alias) && effect == "approved"
+	case "composio":
+		var tools map[string]struct{ Slug, Version, Effect string }
+		raw, err := json.Marshal(config["tools"])
+		if err != nil || json.Unmarshal(raw, &tools) != nil {
+			return false
+		}
+		m := tools[alias]
+		return m.Slug != "" && m.Version != "" && (effect == "read" || effect == "write") && m.Effect == effect
 	}
 	return false
 }

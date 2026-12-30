@@ -22,3 +22,10 @@ func TestRejectInvalidReleaseReceipts(t *testing.T) {
 		}
 	}
 }
+
+func TestToolReleaseBindings(t *testing.T) {
+	cfg := map[string]any{"allowed_tools": []any{"forecast"}, "tools": map[string]any{"lookup": map[string]any{"effect": "read", "slug": "DATA_FETCH", "version": "20261201_01"}}}
+	if !toolBound(cfg, "mcp", "forecast", "approved") || toolBound(cfg, "mcp", "other", "approved") || toolBound(cfg, "mcp", "forecast", "read") || !toolBound(cfg, "composio", "lookup", "read") || toolBound(cfg, "composio", "lookup", "write") || toolBound(cfg, "composio", "other", "read") {
+		t.Fatal("tool alias/effect mismatch")
+	}
+}
