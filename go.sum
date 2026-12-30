@@ -8,8 +8,8 @@ github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/domainry/domainry-connector-sdk v0.1.32 h1:PTjLh3oV3G9gYHBLfOEN9UgGMvqUlQCkAaFtzVm/xao=
 github.com/domainry/domainry-connector-sdk v0.1.32/go.mod h1:qz3/kdeEmMnQwqa27sAUSQzFkV8SeoxUV5nJqvUMWGw=
-github.com/domainry/domainry-connectors v0.1.49 h1:DRAHS3XEZ8D8Rf7D3WUtlSlR0rA4gs1pTs7H9xdoiYU=
-github.com/domainry/domainry-connectors v0.1.49/go.mod h1:a4Kzb7g4zwIB/Z5RuDyjEiqDeSXJDSPa9w50anItbAQ=
+github.com/domainry/domainry-connectors v0.1.50 h1:VQZsbD/7KAIvlFo7CsmP7GtvnOZuXA+R46UDue1j8ho=
+github.com/domainry/domainry-connectors v0.1.50/go.mod h1:a4Kzb7g4zwIB/Z5RuDyjEiqDeSXJDSPa9w50anItbAQ=
 github.com/domainry/domainry-foundation v0.2.42 h1:hT41Im3UE1r8fAdDIcXjTeqNv+OE9hLDIcZlD/K2hkk=
 github.com/domainry/domainry-foundation v0.2.42/go.mod h1:bCbrdbJXdUajFikHBusyXbAFmyw6o1da23iZYyqUilo=
 github.com/domainry/domainry-identity-sdk v0.1.67 h1:EN3a4p3pnVYKrOlt8h7UiXb5Aw39hkRNXElpmU7qFpA=
