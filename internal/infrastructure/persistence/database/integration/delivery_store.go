@@ -122,14 +122,14 @@ func (s *DeliveryStore) Accept(ctx context.Context, request integrationmodel.Del
 	}
 	var scope *capture.Scope
 	if capturing {
+		if err = s.ensureOfflineScenario(ctx, request.TenantID, connection.Key, connection.ConnectorKey, connection.ProviderKey); err != nil {
+			return integrationmodel.DeliveryReceipt{}, err
+		}
 		ctx, scope, err = s.capture.Begin(ctx, request.TenantID, connection.Key, connection.ConnectorKey, connection.ProviderKey, request.Operation, id)
 		if err != nil {
 			return integrationmodel.DeliveryReceipt{}, err
 		}
 		if err = s.loadScenario(ctx, scope, request.Payload, ""); err != nil {
-			return integrationmodel.DeliveryReceipt{}, err
-		}
-		if err = s.ensureOfflineScenario(ctx, request.TenantID, connection.Key, connection.ConnectorKey, connection.ProviderKey); err != nil {
 			return integrationmodel.DeliveryReceipt{}, err
 		}
 		err = s.prepareInvocationWithMetadata(ctx, id, request, connection, scope.Metadata())
