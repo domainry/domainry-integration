@@ -129,6 +129,9 @@ func (s *DeliveryStore) Accept(ctx context.Context, request integrationmodel.Del
 		if err = s.loadScenario(ctx, scope, request.Payload, ""); err != nil {
 			return integrationmodel.DeliveryReceipt{}, err
 		}
+		if err = s.ensureOfflineScenario(ctx, request.TenantID, connection.Key, connection.ConnectorKey, connection.ProviderKey); err != nil {
+			return integrationmodel.DeliveryReceipt{}, err
+		}
 		err = s.prepareInvocationWithMetadata(ctx, id, request, connection, scope.Metadata())
 	} else {
 		err = s.prepareInvocation(ctx, id, request, connection)

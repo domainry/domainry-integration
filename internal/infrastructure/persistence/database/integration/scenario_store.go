@@ -74,6 +74,50 @@ func (s *DeliveryStore) loadScenario(ctx context.Context, scope *capture.Scope, 
 	return err
 }
 
+// ensureOfflineScenario creates the first development snapshot lazily. The
+// offline provider adapters already contain deterministic business fixtures,
+// but RunScenario requires a persisted snapshot before it will execute. This
+// bootstrap is internal to Integration and never accepts a user-supplied
+// provider payload or secret.
+func (s *DeliveryStore) ensureOfflineScenario(ctx context.Context, tenant, key, connectorKey, providerKey string) error {
+	if s.capture == nil || !s.capture.Offline() {
+		return nil
+	}
+	raw, _, err := s.readScenario(ctx, tenant, key, scenarioSnapshot)
+	if err != nil || len(raw) != 0 {
+		return err
+	}
+	control, err := s.capture.Control(tenant, key)
+	if err != nil {
+		return err
+	}
+	const input = `{"action":"reset"}`
+	id := "bootstrap-" + scenarioHash("development.bootstrap", []byte(key), tenant)
+	bootstrapCtx, scope, err := s.capture.Begin(ctx, tenant, key, connectorKey, providerKey, "development.bootstrap", id)
+	if err != nil {
+		return err
+	}
+	if err := s.loadScenario(bootstrapCtx, scope, []byte(input), tenant); err != nil {
+		return err
+	}
+	if err := control.ChangeGranted(bootstrapCtx, key, []byte(input), s.capture.Grants(key)); err != nil {
+		return err
+	}
+	if len(scope.Scenario.After) == 0 {
+		return capture.ErrDenied
+	}
+	scope.Scenario.Reply = json.RawMessage(`{"seeded":true}`)
+	tx, err := s.database.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := s.commitScenario(ctx, tx, scope); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *DeliveryStore) replayScenario(ctx context.Context, tenant, key, id, op string, body []byte, actor string) (json.RawMessage, error) {
 	raw, _, err := s.readScenario(ctx, tenant, key, id)
 	if err != nil {

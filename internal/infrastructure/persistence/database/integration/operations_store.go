@@ -130,6 +130,9 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 			if err = s.delivery.loadScenario(ctx, scope, request.Payload, scenarioActor(ctx, request)); err != nil {
 				return integrationmodel.ProviderCallResult{}, err
 			}
+			if err = s.delivery.ensureOfflineScenario(ctx, request.TenantID, connection.Key, connection.ConnectorKey, connection.ProviderKey); err != nil {
+				return integrationmodel.ProviderCallResult{}, err
+			}
 			err = s.delivery.prepareInvocationWithMetadata(ctx, invocationID, deliveryRequest, connection, scope.Metadata())
 		} else {
 			meta, _ := json.Marshal(scope.Metadata())
