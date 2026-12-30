@@ -54,7 +54,7 @@ func TestSchemaOwnershipMatchesCanonicalFinalDDL(t *testing.T) {
 	if err := schemaownership.ValidateAll(ownership); err != nil {
 		t.Fatal(err)
 	}
-	if len(ownership) != 19 || !slices.Equal(OwnedTables(), schemaownership.Names(ownership)) {
+	if len(ownership) != 21 || !slices.Equal(OwnedTables(), schemaownership.Names(ownership)) {
 		t.Fatalf("Integration schema ownership=%+v", ownership)
 	}
 	migrations, err := SchemaMigrations("sqlite", "")

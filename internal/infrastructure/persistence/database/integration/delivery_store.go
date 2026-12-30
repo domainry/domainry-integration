@@ -12,10 +12,12 @@ import (
 	"github.com/domainry/domainry-foundation/entityid"
 	"github.com/domainry/domainry-integration-sdk/modulehost"
 	integrationmodel "github.com/domainry/domainry-integration/internal/domain/integration/model"
+	"github.com/domainry/domainry-integration/internal/infrastructure/connectortransport/capture"
 	"github.com/domainry/domainry-orm/query"
 )
 
 type DeliveryStore struct {
+	capture          *capture.Policy
 	database         modulehost.Database
 	dialect          modulehost.Dialect
 	providers        modulehost.ProviderRegistry
@@ -57,10 +59,6 @@ func NewDeliveryStore(database modulehost.Database, dialect modulehost.Dialect, 
 	return store
 }
 
-func NewDeliveryStoreWithSubjectLifecycle(database modulehost.Database, dialect modulehost.Dialect, providers modulehost.ProviderRegistry, secrets SecretReferenceResolver, webPush *WebPushSubscriptionStore, subjectLifecycle *SubjectLifecyclePersistence) *DeliveryStore {
-	return &DeliveryStore{database: database, dialect: dialect, providers: providers, secrets: secrets, webPush: webPush, subjectLifecycle: subjectLifecyclePersistence([]*SubjectLifecyclePersistence{subjectLifecycle})}
-}
-
 type deliveryConnection struct {
 	Key, TenantID, ConnectorKey, ProviderKey, Status string
 	UpdatedAt                                        string
@@ -69,13 +67,27 @@ type deliveryConnection struct {
 }
 
 func (s *DeliveryStore) Accept(ctx context.Context, request integrationmodel.DeliveryRequest) (integrationmodel.DeliveryReceipt, error) {
+	capturing, err := s.capture.Check(request.TenantID, request.ConnectionKey, request.ConnectorKey, "")
+	if err != nil {
+		return integrationmodel.DeliveryReceipt{}, err
+	}
+	release, err := s.capture.Lock(ctx)
+	if err != nil {
+		return integrationmodel.DeliveryReceipt{}, err
+	}
+	defer release()
 	id, err := deliveryInvocationID(request.MessageID)
 	if err != nil {
 		return integrationmodel.DeliveryReceipt{}, err
 	}
-	if receipt, found, err := s.receipt(ctx, request.MessageID, id); err != nil {
+	if receipt, found, err := s.receipt(ctx, request.MessageID, id, &request); err != nil {
 		return integrationmodel.DeliveryReceipt{}, err
 	} else if found && receipt.Status == "succeeded" {
+		if s.capture.Offline() {
+			if _, err := s.replayScenario(ctx, request.TenantID, request.ConnectionKey, id, request.Operation, request.Payload, ""); err != nil {
+				return integrationmodel.DeliveryReceipt{}, err
+			}
+		}
 		return receipt, nil
 	}
 	connection, err := s.connection(ctx, request)
@@ -90,18 +102,34 @@ func (s *DeliveryStore) Accept(ctx context.Context, request integrationmodel.Del
 	if !ok {
 		return integrationmodel.DeliveryReceipt{}, fmt.Errorf("Integration provider %s/%s does not implement operation %s", connection.ConnectorKey, connection.ProviderKey, request.Operation)
 	}
+	if err := s.capture.CheckOperation(connection.Key, operation.Key, string(operation.Mode), operation.ContractSHA256); err != nil {
+		return integrationmodel.DeliveryReceipt{}, err
+	}
 	resolvedSecrets, err := s.resolveProviderSecrets(ctx, request.TenantID, connection.SecretRefs)
 	if err != nil {
 		return integrationmodel.DeliveryReceipt{}, err
 	}
 	providerPayload := request.Payload
-	if request.ConnectorKey == "notification" && request.Operation == "send" {
+	if !s.capture.Offline() && request.ConnectorKey == "notification" && request.Operation == "send" {
 		providerPayload, err = s.hydrateWebPushPayload(ctx, request.TenantID, request.Payload)
 		if err != nil {
 			return integrationmodel.DeliveryReceipt{}, err
 		}
 	}
-	if err := s.prepareInvocation(ctx, id, request, connection); err != nil {
+	var scope *capture.Scope
+	if capturing {
+		ctx, scope, err = s.capture.Begin(ctx, request.TenantID, connection.Key, connection.ConnectorKey, connection.ProviderKey, request.Operation, id)
+		if err != nil {
+			return integrationmodel.DeliveryReceipt{}, err
+		}
+		if err = s.loadScenario(ctx, scope, request.Payload, ""); err != nil {
+			return integrationmodel.DeliveryReceipt{}, err
+		}
+		err = s.prepareInvocationWithMetadata(ctx, id, request, connection, scope.Metadata())
+	} else {
+		err = s.prepareInvocation(ctx, id, request, connection)
+	}
+	if err != nil {
 		return integrationmodel.DeliveryReceipt{}, err
 	}
 	result, callErr := provider.Call(ctx, connector.CallRequest{
@@ -112,11 +140,18 @@ func (s *DeliveryStore) Accept(ctx context.Context, request integrationmodel.Del
 		Principal:  connector.Principal{TenantID: request.TenantID, RequestID: request.MessageID, IsAuthenticated: true},
 	})
 	callErr = s.persistProviderSecretUpdates(ctx, request.TenantID, connection.SecretRefs, resolvedSecrets.Versions, result.SecretUpdates, callErr)
+	callErr = scope.Verify(callErr)
 	status, errorText := "succeeded", ""
 	if callErr != nil {
 		status, errorText = "failed", callErr.Error()
 	}
-	if err := s.finishInvocationWithProviderError(ctx, request.TenantID, id, status, result.ResponseRef, errorText, callErr); err != nil {
+	if capturing {
+		result.ResponseRef = scope.Reference(callErr)
+		if callErr != nil {
+			errorText = "development capture failed"
+		}
+	}
+	if err := s.finishInvocationWithProviderError(ctx, request.TenantID, id, status, result.ResponseRef, errorText, callErr, scope); err != nil {
 		return integrationmodel.DeliveryReceipt{}, err
 	}
 	receipt := integrationmodel.DeliveryReceipt{MessageID: request.MessageID, InvocationID: id, Status: status, ResultRef: result.ResponseRef}
@@ -165,7 +200,7 @@ func (s *DeliveryStore) Query(ctx context.Context, messageID string) (integratio
 	if err != nil {
 		return integrationmodel.DeliveryReceipt{}, err
 	}
-	receipt, found, err := s.receipt(ctx, messageID, id)
+	receipt, found, err := s.receipt(ctx, messageID, id, nil)
 	if err != nil {
 		return integrationmodel.DeliveryReceipt{}, err
 	}
@@ -212,7 +247,22 @@ func (s *DeliveryStore) connection(ctx context.Context, request integrationmodel
 	if len(values) > 1 && request.ConnectionKey == "" {
 		return deliveryConnection{}, fmt.Errorf("Integration connector %q requires an explicit connection", request.ConnectorKey)
 	}
-	return values[0], rows.Err()
+	v := values[0]
+	enabled, err := s.capture.Check(request.TenantID, v.Key, v.ConnectorKey, v.ProviderKey)
+	if err != nil {
+		return deliveryConnection{}, err
+	}
+	if enabled {
+		if request.ConnectionKey == "" {
+			return deliveryConnection{}, capture.ErrDenied
+		}
+		if err := s.capture.ValidateTarget(v.ConnectorKey, v.Config, len(v.SecretRefs)); err != nil {
+			return deliveryConnection{}, err
+		}
+	} else if err := capture.RejectReservedDestination(v.ConnectorKey, v.Config); err != nil {
+		return deliveryConnection{}, err
+	}
+	return v, rows.Err()
 }
 
 func (s *DeliveryStore) prepareInvocation(ctx context.Context, id string, request integrationmodel.DeliveryRequest, connection deliveryConnection) error {
@@ -233,7 +283,15 @@ func (s *DeliveryStore) prepareInvocationWithMetadata(ctx context.Context, id st
 	var current string
 	err = s.database.QueryRowContext(ctx, lookup, lookupArgs...).Scan(&current)
 	if err == nil {
-		update, args, buildErr := query.NewUpdateBuilder(s.dialect, "_integration_invocations").Set("status", "running").Set("error", nil).Set("metadata_json", string(metadata)).Set("updated_at", now).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, request.TenantID, "_integration_invocations", id), query.Equal("invocation_id", id))).Build()
+		where := query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, request.TenantID, "_integration_invocations", id), query.Equal("invocation_id", id), query.Equal("tenant_id", request.TenantID), query.Equal("connection_key", connection.Key), query.Equal("connector_key", connection.ConnectorKey), query.Equal("operation", request.Operation))
+		if s.capture.Offline() {
+			// Under the exclusive offline gate a running row can only be a
+			// previously interrupted local transaction. No external effect occurred.
+			where = query.And(where, query.In("status", "failed", "running"))
+		} else if s.capture.Reserved(connection.Key) {
+			where = query.And(where, query.Equal("status", "failed"))
+		}
+		update, args, buildErr := query.NewUpdateBuilder(s.dialect, "_integration_invocations").Set("status", "running").Set("error", nil).Set("metadata_json", string(metadata)).Set("updated_at", now).Where(where).Build()
 		if buildErr != nil {
 			return buildErr
 		}
@@ -263,7 +321,11 @@ func (s *DeliveryStore) insertInvocation(ctx context.Context, id string, request
 		return err
 	}
 	now := time.Now().UTC().UnixMilli()
-	queryValue, args, err := query.NewInsertBuilder(s.dialect, "_integration_invocations").Columns("invocation_id", "tenant_id", "connector_key", "provider_key", "connection_key", "operation", "status", "duration_ms", "request_ref", "response_ref", "error", "event_id", "object_key", "record_id", "workflow_execution_id", "metadata_json", "created_at", "updated_at").Values(id, request.TenantID, request.ConnectorKey, connection.ProviderKey, connection.Key, request.Operation, "running", int64(0), request.MessageID, nil, nil, nil, nil, nil, nil, string(metadata), now, now).Build()
+	requestRef := request.MessageID
+	if s.capture.Reserved(connection.Key) {
+		requestRef = id
+	}
+	queryValue, args, err := query.NewInsertBuilder(s.dialect, "_integration_invocations").Columns("invocation_id", "tenant_id", "connector_key", "provider_key", "connection_key", "operation", "status", "duration_ms", "request_ref", "response_ref", "error", "event_id", "object_key", "record_id", "workflow_execution_id", "metadata_json", "created_at", "updated_at").Values(id, request.TenantID, request.ConnectorKey, connection.ProviderKey, connection.Key, request.Operation, "running", int64(0), requestRef, nil, nil, nil, nil, nil, nil, string(metadata), now, now).Build()
 	if err != nil {
 		return err
 	}
@@ -282,12 +344,17 @@ func (s *DeliveryStore) insertInvocation(ctx context.Context, id string, request
 }
 
 func (s *DeliveryStore) finishInvocation(ctx context.Context, tenantID, id, status, responseRef, errorText string) error {
-	return s.finishInvocationWithProviderError(ctx, tenantID, id, status, responseRef, errorText, nil)
+	return s.finishInvocationWithProviderError(ctx, tenantID, id, status, responseRef, errorText, nil, nil)
 }
 
-func (s *DeliveryStore) finishInvocationWithProviderError(ctx context.Context, tenantID, id, status, responseRef, errorText string, callErr error) error {
+func (s *DeliveryStore) finishInvocationWithProviderError(ctx context.Context, tenantID, id, status, responseRef, errorText string, callErr error, scope *capture.Scope) error {
 	completedAt := time.Now().UTC()
-	queryValue, args, err := query.NewUpdateBuilder(s.dialect, "_integration_invocations").Set("status", string(status)).Set("response_ref", responseRef).Set("error", errorText).Set("updated_at", completedAt.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, tenantID, "_integration_invocations", id), query.Equal("invocation_id", id))).Build()
+	update := query.NewUpdateBuilder(s.dialect, "_integration_invocations").Set("status", string(status)).Set("response_ref", responseRef).Set("error", errorText).Set("updated_at", completedAt.UnixMilli())
+	if scope != nil {
+		meta, _ := json.Marshal(scope.Metadata())
+		update = update.Set("metadata_json", string(meta)).Set("capture_expires_at", scope.ExpiresAt().UnixMilli())
+	}
+	queryValue, args, err := update.Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, tenantID, "_integration_invocations", id), query.Equal("invocation_id", id))).Build()
 	if err != nil {
 		return err
 	}
@@ -306,6 +373,16 @@ func (s *DeliveryStore) finishInvocationWithProviderError(ctx context.Context, t
 	}
 	if count != 1 {
 		return fmt.Errorf("Integration invocation completion changed")
+	}
+	if scope != nil {
+		if callErr == nil {
+			if err := s.commitScenario(ctx, tx, scope); err != nil {
+				return err
+			}
+		}
+		if err := ExpireCaptureSummaries(ctx, tx, s.dialect, s.capture, completedAt); err != nil {
+			return err
+		}
 	}
 	if code, ok := connector.ProviderErrorCodeOf(callErr); ok {
 		if code == "google.http_429" {
@@ -327,17 +404,31 @@ func (s *DeliveryStore) finishInvocationWithProviderError(ctx context.Context, t
 	return tx.Commit()
 }
 
-func (s *DeliveryStore) receipt(ctx context.Context, messageID, id string) (integrationmodel.DeliveryReceipt, bool, error) {
-	queryValue, args, err := query.NewSelectBuilder(s.dialect, "_integration_invocations").Columns("status", "response_ref", "error").Where(query.Equal("invocation_id", id)).Build()
+func (s *DeliveryStore) receipt(ctx context.Context, messageID, id string, expected *integrationmodel.DeliveryRequest) (integrationmodel.DeliveryReceipt, bool, error) {
+	queryValue, args, err := query.NewSelectBuilder(s.dialect, "_integration_invocations").Columns("status", "response_ref", "error", "tenant_id", "connection_key", "connector_key", "operation").Where(query.Equal("invocation_id", id)).Build()
 	if err != nil {
 		return integrationmodel.DeliveryReceipt{}, false, err
 	}
 	var status string
 	var responseRef, errorText sql.NullString
-	if err := s.database.QueryRowContext(ctx, queryValue, args...).Scan(&status, &responseRef, &errorText); err == sql.ErrNoRows {
+	var tenant, key, kind, operation string
+	if err := s.database.QueryRowContext(ctx, queryValue, args...).Scan(&status, &responseRef, &errorText, &tenant, &key, &kind, &operation); err == sql.ErrNoRows {
 		return integrationmodel.DeliveryReceipt{}, false, nil
 	} else if err != nil {
 		return integrationmodel.DeliveryReceipt{}, false, err
+	}
+	if expected == nil && s.capture.Reserved(key) {
+		// The bare message-ID lookup does not carry a tenant on the wire.
+		scope, ok := integrationmodel.AccessScopeFromContext(ctx)
+		if !ok || scope.TenantID != tenant || !scope.Unrestricted {
+			return integrationmodel.DeliveryReceipt{}, false, capture.ErrDenied
+		}
+	}
+	if expected != nil {
+		r := expected
+		if tenant != r.TenantID || (r.ConnectionKey != "" && key != r.ConnectionKey) || kind != r.ConnectorKey || operation != r.Operation {
+			return integrationmodel.DeliveryReceipt{}, false, fmt.Errorf("delivery identity conflict")
+		}
 	}
 	receipt := integrationmodel.DeliveryReceipt{MessageID: messageID, InvocationID: id, Status: status, ResultRef: responseRef.String}
 	if errorText.String != "" {

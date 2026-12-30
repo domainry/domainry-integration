@@ -21,6 +21,8 @@ func SchemaMigrations(driver, schema string) ([]modulehost.SchemaMigration, erro
 	}
 	renderer := dialect.WithSchema(schema)
 	builders := []*ormschema.TableBuilder{
+		table(renderer, IntegrationScenarioTable, scope("tenant_id"), key("connection_key"), key("state_key"), integer("revision"), text("value_json"), timestamp("expires_at")).Unique("tenant_id", "connection_key", "state_key"),
+		table(renderer, IntegrationExecutionBoundaryTable, key("installation_key"), key("boundary_hash")).Unique("installation_key"),
 		connectionsTable(renderer), providerAccountRoutesTable(renderer), providerConnectionLeasesTable(renderer), providerInboxTable(renderer), providerMetricWindowsTable(renderer), providerWakeReceiptsTable(renderer), providerRateLimitsTable(renderer), providerRunsTable(renderer),
 		secretMaterialsTable(renderer), secretsTable(renderer), externalIdentitiesTable(renderer),
 		invocationsTable(renderer), eventsTable(renderer),
@@ -56,6 +58,8 @@ func indexes() []struct {
 		name, table string
 		columns     []string
 	}{
+		{"idx_integration_dev_expiry", IntegrationScenarioTable, []string{"tenant_id", "expires_at"}},
+		{"idx_integration_capture_expiry", IntegrationInvocationsTable, []string{"tenant_id", "capture_expires_at"}},
 		{"idx_integration_events_status", IntegrationEventsTable, []string{"tenant_id", "provider", "status"}},
 		{"idx_integration_webhook_nonce_expiry", IntegrationWebhookNoncesTable, []string{"expires_at"}},
 		{"idx_integration_webhook_subscription_connection", IntegrationWebhookSubscriptionsTable, []string{"tenant_id", "connection_key"}},
@@ -115,7 +119,7 @@ func optionalTimestamp(name string) ormschema.ColumnDefinition {
 }
 
 func connectionsTable(r modulehost.Dialect) *ormschema.TableBuilder {
-	return table(r, IntegrationConnectionsTable, scope("connection_key"), scope("tenant_id"), scope("connector_key"), key("provider_key"), opt("name", ormschema.Text()), key("status"), text("config_json"), text("secret_refs_json"), opt("granted_scopes_json", ormschema.LongText()), opt("created_by", ormschema.TextKey(255)), timestamp("created_at"), timestamp("updated_at")).Unique("tenant_id", "connection_key")
+	return table(r, IntegrationConnectionsTable, scope("connection_key"), scope("tenant_id"), scope("connector_key"), key("provider_key"), opt("name", ormschema.Text()), key("status"), text("config_json"), text("secret_refs_json"), opt("granted_scopes_json", ormschema.LongText()), opt("credential_revision", ormschema.TextKey(128)), opt("created_by", ormschema.TextKey(255)), timestamp("created_at"), timestamp("updated_at")).Unique("tenant_id", "connection_key")
 }
 
 func connectionAccountsTable(r modulehost.Dialect) *ormschema.TableBuilder {
@@ -201,7 +205,7 @@ func externalIdentitiesTable(r modulehost.Dialect) *ormschema.TableBuilder {
 }
 
 func invocationsTable(r modulehost.Dialect) *ormschema.TableBuilder {
-	return table(r, IntegrationInvocationsTable, scope("invocation_id"), scope("tenant_id"), scope("connector_key"), key("provider_key"), opt("connection_key", ormschema.TextKey(191)), key("operation"), key("status"), integer("duration_ms"), opt("request_ref", ormschema.Text()), opt("response_ref", ormschema.Text()), opt("error", ormschema.Text()), opt("event_id", ormschema.TextKey(255)), opt("object_key", ormschema.TextKey(255)), opt("record_id", ormschema.TextKey(255)), opt("workflow_execution_id", ormschema.TextKey(255)), text("metadata_json"), timestamp("created_at"), timestamp("updated_at")).Unique("invocation_id")
+	return table(r, IntegrationInvocationsTable, scope("invocation_id"), scope("tenant_id"), scope("connector_key"), key("provider_key"), opt("connection_key", ormschema.TextKey(191)), key("operation"), key("status"), integer("duration_ms"), opt("request_ref", ormschema.Text()), opt("response_ref", ormschema.Text()), opt("error", ormschema.Text()), opt("event_id", ormschema.TextKey(255)), opt("object_key", ormschema.TextKey(255)), opt("record_id", ormschema.TextKey(255)), opt("workflow_execution_id", ormschema.TextKey(255)), text("metadata_json"), optionalTimestamp("capture_expires_at"), timestamp("created_at"), timestamp("updated_at")).Unique("invocation_id")
 }
 
 func eventsTable(r modulehost.Dialect) *ormschema.TableBuilder {

@@ -16,10 +16,14 @@ import (
 
 type connectionTestReceiptProvider struct {
 	providerAccountRouteTestProvider
-	err error
+	err     error
+	details json.RawMessage
 }
 
 func (p *connectionTestReceiptProvider) TestConnection(context.Context, connector.TestConnectionRequest) (connector.TestConnectionResult, error) {
+	if p.details != nil {
+		return connector.TestConnectionResult{Connected: true, Details: p.details}, nil
+	}
 	return connector.TestConnectionResult{
 		Connected: p.err == nil,
 		Details:   json.RawMessage(`{"value":"provider-private-test-result"}`),
@@ -52,7 +56,7 @@ func TestManagementConnectionTestRecordsSafeTenantScopedHistory(t *testing.T) {
 		t.Fatalf("read test history: result count=%d err=%v", len(rows), err)
 	}
 	if rows[0].InvocationID != failed.Receipt.MessageID || rows[1].InvocationID != success.Receipt.MessageID ||
-		rows[0].Error != "mail.authentication_failed" || rows[0].Status != "failed" || rows[1].Status != "succeeded" ||
+		rows[0].Error != "integration.connection_test_failed.permanent" || rows[0].Status != "failed" || rows[1].Status != "succeeded" ||
 		rows[0].RequestRef != "connection-test-request" || rows[0].Metadata["connection_updated_at"] != connection.UpdatedAt ||
 		rows[0].UpdatedAt == "" {
 		t.Fatal("test outcomes are not tied to the tested configuration and request")
@@ -76,5 +80,39 @@ func TestManagementConnectionTestRecordsSafeTenantScopedHistory(t *testing.T) {
 	worker := &WorkerStore{database: db, dialect: dialect}
 	if candidates, err := worker.failedInvocationsAcrossTenants(ctx, 10, time.Now()); err != nil || len(candidates) != 0 {
 		t.Fatalf("management probe entered background reconciliation: %d, %v", len(candidates), err)
+	}
+}
+
+func TestProbeHistoryUsesSameProviderFactsAsImmediateResult(t *testing.T) {
+	db, d := webPushTestDatabase(t, "probe-facts")
+	provider := &connectionTestReceiptProvider{}
+	delivery := NewDeliveryStore(db, d, deliveryTestProviders{provider}, emptyDeliveryTestSecrets{})
+	management := NewManagementStore(db, d, nil, delivery)
+	ops := NewOperationsStore(db, d, delivery, nil, newTestDefinitionStore())
+	ctx := t.Context()
+	if _, err := management.UpsertConnection(ctx, "tenant-a", "mail", "admin", integrationsdk.ConnectionInput{ConnectorKey: "mail", ProviderKey: "route_probe"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		details, status string
+		configured      bool
+	}{
+		{`{"external_verified":false}`, "succeeded", true},
+		{`{"provider_status":"configured"}`, "succeeded", true},
+		{`{"check_failure":"webhook_events","price_checked":true,"private":"secret"}`, "failed", false},
+		{`{"connected":false}`, "failed", false},
+	} {
+		provider.details = json.RawMessage(tc.details)
+		result, err := management.TestConnection(ctx, "tenant-a", "mail", integrationsdk.ConnectionTestRequest{})
+		if err != nil || string(result.Receipt.Status) != tc.status {
+			t.Fatalf("unexpected probe status for %s: %v %v", tc.details, result.Receipt, err)
+		}
+		item, err := ops.GetInvocation(ctx, "tenant-a", result.Receipt.MessageID)
+		if strings.Contains(tc.details, "webhook_events") && (item.Metadata["check_failure"] != "webhook_events" || item.Metadata["price_checked"] != true || item.Metadata["private"] != nil) {
+			t.Fatal("unsafe or incomplete resource history")
+		}
+		if err != nil || item.Status != tc.status || (item.Metadata["configuration_only"] == true) != tc.configured {
+			t.Fatalf("history disagrees for %s: %v %v", tc.details, item, err)
+		}
 	}
 }

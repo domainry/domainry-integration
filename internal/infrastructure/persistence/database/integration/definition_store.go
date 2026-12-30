@@ -22,9 +22,24 @@ const (
 	integrationConnectorSource            = "integration_connector_catalog"
 )
 
+// LoadedProvider describes only an executable adapter from the host registry.
+// An operation named test_connection does not establish this SDK capability.
+type LoadedProvider struct {
+	connector.ProviderDescriptor
+	SupportsProbe bool
+	OAuthScopes   *ScopeRequirements
+}
+
+// Alternatives are ORed. Within each alternative all scopes are required.
+// Missing entries mean unknown, including for operations without OAuth metadata.
+type ScopeRequirements struct {
+	Probe      [][]string            `json:"probe,omitempty"`
+	Operations map[string][][]string `json:"operations,omitempty"`
+}
+
 // SyncConnectorCatalog publishes the complete Connectors catalog with the
 // executable provider overlay as one source-owned shared Definition snapshot.
-func SyncConnectorCatalog(ctx context.Context, definitions metadatasdk.DefinitionStore, catalog []connector.ConnectorDefinition, descriptors []connector.ProviderDescriptor) error {
+func SyncConnectorCatalog(ctx context.Context, definitions metadatasdk.DefinitionStore, catalog []connector.ConnectorDefinition, descriptors []LoadedProvider) error {
 	if definitions == nil {
 		return fmt.Errorf("Integration shared Definition store is unavailable")
 	}
@@ -42,9 +57,20 @@ func SyncConnectorCatalog(ctx context.Context, definitions metadatasdk.Definitio
 		if err := json.Unmarshal(definition.Payload, &payload); err != nil {
 			return fmt.Errorf("decode Integration connector %s: %w", key, err)
 		}
+		// Only the host overlay below may advertise an executable provider.
+		if listed, ok := payload["providers"].([]any); ok {
+			for _, entry := range listed {
+				if item, ok := entry.(map[string]any); ok {
+					item["registered"] = false
+					delete(item, "supports_connection_probe")
+					delete(item, "oauth_scope_requirements")
+					delete(item, "operation_contracts")
+				}
+			}
+		}
 		documents[key] = connectorDocument{name: strings.TrimSpace(definition.Name), payload: payload}
 	}
-	grouped := map[string][]connector.ProviderDescriptor{}
+	grouped := map[string][]LoadedProvider{}
 	for _, descriptor := range descriptors {
 		if err := descriptor.Validate(); err != nil {
 			return fmt.Errorf("validate Integration provider descriptor: %w", err)
@@ -99,14 +125,18 @@ func SyncConnectorCatalog(ctx context.Context, definitions metadatasdk.Definitio
 	return definitions.ReplaceSourceSnapshot(ctx, snapshot)
 }
 
-func providerCatalogOverlay(descriptors []connector.ProviderDescriptor) ([]map[string]any, []map[string]any) {
+func providerCatalogOverlay(descriptors []LoadedProvider) ([]map[string]any, []map[string]any) {
 	sort.Slice(descriptors, func(i, j int) bool { return descriptors[i].ProviderKey < descriptors[j].ProviderKey })
 	providers := make([]map[string]any, 0, len(descriptors))
 	operationsByKey := map[string]map[string]any{}
 	for _, descriptor := range descriptors {
 		operationKeys := make([]string, 0, len(descriptor.Operations))
+		// Connector-wide operations may combine multiple providers. Keep the
+		// executable contract tied to the individual registered adapter.
+		contracts := make(map[string]map[string]string, len(descriptor.Operations))
 		for _, operation := range descriptor.Operations {
 			operationKeys = append(operationKeys, operation.Key)
+			contracts[operation.Key] = map[string]string{"mode": string(operation.Mode), "contract_sha256": operation.ContractSHA256}
 			if _, found := operationsByKey[operation.Key]; !found {
 				operationsByKey[operation.Key] = map[string]any{
 					"key": operation.Key, "execution_mode": string(operation.Mode), "side_effect": string(operation.Reliability.Effect),
@@ -115,10 +145,16 @@ func providerCatalogOverlay(descriptors []connector.ProviderDescriptor) ([]map[s
 			}
 		}
 		sort.Strings(operationKeys)
-		providers = append(providers, map[string]any{
-			"key": descriptor.ProviderKey, "provider_revision": descriptor.ProviderRevision, "config_fields": descriptor.ConfigFields,
-			"secret_fields": descriptor.SecretFields, "operation_keys": operationKeys, "startup_activation": descriptor.StartupActivation,
-		})
+		provider := map[string]any{
+			"key": descriptor.ProviderKey, "name": descriptor.ProviderKey,
+			"registered": true, "supports_connection_probe": descriptor.SupportsProbe,
+			"provider_revision": descriptor.ProviderRevision, "config_fields": descriptor.ConfigFields,
+			"secret_fields": descriptor.SecretFields, "operation_keys": operationKeys, "operation_contracts": contracts, "startup_activation": descriptor.StartupActivation,
+		}
+		if descriptor.OAuthScopes != nil {
+			provider["oauth_scope_requirements"] = descriptor.OAuthScopes
+		}
+		providers = append(providers, provider)
 	}
 	operationKeys := make([]string, 0, len(operationsByKey))
 	for key := range operationsByKey {

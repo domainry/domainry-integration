@@ -17,6 +17,8 @@ import (
 	integrationsdk "github.com/domainry/domainry-integration-sdk"
 	"github.com/domainry/domainry-integration-sdk/modulehost"
 	integrationmodel "github.com/domainry/domainry-integration/internal/domain/integration/model"
+	"github.com/domainry/domainry-integration/internal/infrastructure/connectorprobe"
+	"github.com/domainry/domainry-integration/internal/infrastructure/connectortransport/capture"
 	"github.com/domainry/domainry-orm/query"
 	"github.com/domainry/domainry-orm/sqlhost"
 )
@@ -213,6 +215,9 @@ func (s *ManagementStore) GetConnection(ctx context.Context, tenantID, key strin
 }
 
 func (s *ManagementStore) UpsertConnection(ctx context.Context, tenantID, key, actorID string, input integrationsdk.ConnectionInput) (integrationsdk.Connection, error) {
+	if s.delivery != nil && s.delivery.capture.Reserved(strings.TrimSpace(key)) {
+		return integrationsdk.Connection{}, capture.ErrDenied
+	}
 	if err := requireAllDataScope(ctx, strings.TrimSpace(tenantID)); err != nil {
 		return integrationsdk.Connection{}, err
 	}
@@ -267,6 +272,9 @@ func (s *ManagementStore) UpsertConnection(ctx context.Context, tenantID, key, a
 	if err != nil {
 		return integrationsdk.Connection{}, err
 	}
+	if err := capture.RejectReservedDestination(input.ConnectorKey, normalized.Config); err != nil {
+		return integrationsdk.Connection{}, err
+	}
 	input.Config, input.SecretRefs = normalized.Config, normalized.SecretRefs
 	configJSON, err := ownerJSON(input.Config, `{}`)
 	if err != nil {
@@ -281,12 +289,16 @@ func (s *ManagementStore) UpsertConnection(ctx context.Context, tenantID, key, a
 	if err != nil {
 		return integrationsdk.Connection{}, err
 	}
-	lookup, lookupArgs, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("connection_key").Where(where).Limit(1).Build()
+	lookup, lookupArgs, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("connection_key", "updated_at").Where(where).Limit(1).Build()
 	if err != nil {
 		return integrationsdk.Connection{}, err
 	}
 	var existingKey string
-	lookupErr := s.database.QueryRowContext(ctx, lookup, lookupArgs...).Scan(&existingKey)
+	var previous int64
+	lookupErr := s.database.QueryRowContext(ctx, lookup, lookupArgs...).Scan(&existingKey, &previous)
+	if lookupErr == nil {
+		now = timestampString(max(previous+1, timestampMillis(now)))
+	}
 	if lookupErr != nil && lookupErr != sql.ErrNoRows {
 		return integrationsdk.Connection{}, lookupErr
 	}
@@ -330,6 +342,9 @@ func (s *ManagementStore) UpsertConnection(ctx context.Context, tenantID, key, a
 }
 
 func (s *ManagementStore) DeleteConnection(ctx context.Context, tenantID, key string) error {
+	if s.delivery != nil && s.delivery.capture.Reserved(strings.TrimSpace(key)) {
+		return capture.ErrDenied
+	}
 	if err := requireAllDataScope(ctx, strings.TrimSpace(tenantID)); err != nil {
 		return err
 	}
@@ -386,6 +401,9 @@ func (s *ManagementStore) DeleteConnection(ctx context.Context, tenantID, key st
 }
 
 func (s *ManagementStore) SetConnectionStatus(ctx context.Context, tenantID, key, status, _ string) (integrationsdk.Connection, error) {
+	if s.delivery != nil && s.delivery.capture.Reserved(strings.TrimSpace(key)) {
+		return integrationsdk.Connection{}, capture.ErrDenied
+	}
 	if err := requireAllDataScope(ctx, strings.TrimSpace(tenantID)); err != nil {
 		return integrationsdk.Connection{}, err
 	}
@@ -416,6 +434,11 @@ func (s *ManagementStore) SetConnectionStatus(ctx context.Context, tenantID, key
 		provider, found := s.delivery.providers.Provider(connection.ConnectorKey, connection.ProviderKey)
 		if !found {
 			return integrationsdk.Connection{}, fmt.Errorf("Integration provider %s/%s is unavailable", connection.ConnectorKey, connection.ProviderKey)
+		}
+		if status == "active" {
+			if err := capture.RejectReservedDestination(connection.ConnectorKey, connection.Config); err != nil {
+				return integrationsdk.Connection{}, err
+			}
 		}
 		if _, validateErr := normalizeProviderConnection(provider, connector.Connection{
 			Key: connection.Key, TenantID: connection.TenantID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey,
@@ -457,7 +480,20 @@ func (s *ManagementStore) SetConnectionStatus(ctx context.Context, tenantID, key
 }
 
 func (s *ManagementStore) TestConnection(ctx context.Context, tenantID, key string, request integrationsdk.ConnectionTestRequest) (integrationsdk.ConnectionTestResult, error) {
+	if request.Operation != "" && request.Operation != connectionTestOperation {
+		return integrationsdk.ConnectionTestResult{}, fmt.Errorf("connection probe only supports test_connection")
+	}
 	connection, err := s.GetConnection(ctx, tenantID, key)
+	if err != nil {
+		return integrationsdk.ConnectionTestResult{}, err
+	}
+	if connection.Status == "inactive" || connection.Status == "revoked" {
+		return integrationsdk.ConnectionTestResult{}, fmt.Errorf("cannot test an inactive or revoked connection")
+	}
+	if connection.ConnectorKey == "webhook" && !request.Confirm && (s.delivery == nil || !s.delivery.capture.Reserved(key)) {
+		return integrationsdk.ConnectionTestResult{}, fmt.Errorf("webhook probe requires confirmation")
+	}
+	expectation, err := connectorprobe.Plan(connection.ConnectorKey, connection.ProviderKey, connection.Config, request.Input, request.Payload)
 	if err != nil {
 		return integrationsdk.ConnectionTestResult{}, err
 	}
@@ -466,33 +502,69 @@ func (s *ManagementStore) TestConnection(ctx context.Context, tenantID, key stri
 		return integrationsdk.ConnectionTestResult{}, err
 	}
 	started := time.Now().UTC()
-	result, probeErr := s.runConnectionTest(ctx, connection, receiptID)
+	revision, err := s.probeRevision(ctx, connection)
+	if err != nil {
+		return integrationsdk.ConnectionTestResult{}, err
+	}
+	result, probeErr := s.runConnectionTest(ctx, connection, receiptID, revision)
 	scope, _ := integrationmodel.AccessScopeFromContext(ctx)
 	// Personal account probes are not part of tenant management history.
 	if scope.PermissionKey == integrationsdk.ActionIntegrationConnectionAccountsTest {
+		if result.Receipt.ErrorCode == "probe_unsupported" || result.Receipt.ErrorCode == "provider_unavailable" {
+			return integrationsdk.ConnectionTestResult{}, fmt.Errorf("account connection test unavailable")
+		}
 		return result, probeErr
+	}
+	if probeErr == nil && result.Receipt.Status == integrationsdk.DeliveryStatusSucceeded && result.Receipt.ResultRef == "" {
+		ref, code := expectation.Compare(result.Response)
+		result.Receipt.ResultRef = ref
+		if code != "" {
+			result.Receipt.Status = integrationsdk.DeliveryStatusFailed
+			result.Receipt.ErrorCode = code
+		}
 	}
 	if result.Receipt.Status == "" {
 		result.Receipt = integrationsdk.DeliveryReceipt{MessageID: receiptID, Status: integrationsdk.DeliveryStatusFailed}
 	}
-	if err := s.recordConnectionTest(ctx, connection, result.Receipt, started, probeErr); err != nil {
+	if err := s.recordConnectionTest(ctx, connection, result, started, probeErr, revision); err != nil {
 		return result, errors.Join(probeErr, err)
+	}
+	// Only a persisted, classified provider outcome may cross the HTTP
+	// boundary as a failed receipt. Policy and storage errors remain errors.
+	if _, ok := connector.ProviderErrorCodeOf(probeErr); ok && result.Receipt.Status == integrationsdk.DeliveryStatusFailed && result.Operation == connectionTestOperation {
+		result.Receipt.ErrorCode = "probe_failed"
 	}
 	return result, probeErr
 }
 
-func (s *ManagementStore) runConnectionTest(ctx context.Context, connection integrationsdk.Connection, receiptID string) (integrationsdk.ConnectionTestResult, error) {
+func (s *ManagementStore) runConnectionTest(ctx context.Context, connection integrationsdk.Connection, receiptID, revision string) (integrationsdk.ConnectionTestResult, error) {
 	tenantID := connection.TenantID
 	if s.delivery == nil {
 		return integrationsdk.ConnectionTestResult{}, fmt.Errorf("Integration delivery is unavailable")
 	}
+	enabled, err := s.delivery.capture.Check(tenantID, connection.Key, connection.ConnectorKey, connection.ProviderKey)
+	if err != nil {
+		return integrationsdk.ConnectionTestResult{}, err
+	}
+	var observation *capture.Scope
+	if enabled {
+		if err := s.delivery.capture.ValidateTarget(connection.ConnectorKey, connection.Config, len(connection.SecretRefs)); err != nil {
+			return integrationsdk.ConnectionTestResult{}, err
+		}
+		ctx, observation, err = s.delivery.capture.Begin(ctx, tenantID, connection.Key, connection.ConnectorKey, connection.ProviderKey, connectionTestOperation, receiptID)
+		if err != nil {
+			return integrationsdk.ConnectionTestResult{}, err
+		}
+	} else if err := capture.RejectReservedDestination(connection.ConnectorKey, connection.Config); err != nil {
+		return integrationsdk.ConnectionTestResult{}, err
+	}
 	provider, found := s.delivery.providers.Provider(connection.ConnectorKey, connection.ProviderKey)
 	if !found {
-		return integrationsdk.ConnectionTestResult{}, fmt.Errorf("Integration provider %s/%s is unavailable", connection.ConnectorKey, connection.ProviderKey)
+		return unavailableProbe(connection, receiptID, "provider_unavailable"), nil
 	}
 	tester, ok := provider.(connector.ConnectionTester)
 	if !ok {
-		return integrationsdk.ConnectionTestResult{}, fmt.Errorf("Integration provider %s/%s does not support connection testing", connection.ConnectorKey, connection.ProviderKey)
+		return unavailableProbe(connection, receiptID, "probe_unsupported"), nil
 	}
 	providerConnection, err := normalizeProviderConnection(provider, connector.Connection{
 		Key: connection.Key, TenantID: connection.TenantID, ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey,
@@ -509,15 +581,32 @@ func (s *ManagementStore) runConnectionTest(ctx context.Context, connection inte
 		ConnectorKey: connection.ConnectorKey, ProviderKey: connection.ProviderKey, Connection: providerConnection,
 		Secrets: resolvedSecrets.Values, Principal: connector.Principal{TenantID: tenantID, IsAuthenticated: true},
 	})
+	facts := integrationmodel.ReadProbeFacts(result.Details)
+	if facts.CheckFailure != "" || (facts.Connected != nil && !*facts.Connected) {
+		result.Connected = false
+	}
+	err = observation.Verify(err)
 	err = s.delivery.persistProviderSecretUpdates(ctx, tenantID, connection.SecretRefs, resolvedSecrets.Versions, result.SecretUpdates, err)
 	if err == nil && result.Connected {
-		err = s.replaceProviderAccountRoutes(ctx, connection, result.Details)
+		current, readErr := s.probeRevision(ctx, connection)
+		switch {
+		case readErr != nil:
+			err = readErr
+		case current != revision:
+			err = fmt.Errorf("connection changed during probe")
+		default:
+			err = s.replaceProviderAccountRoutes(ctx, connection, result.Details)
+		}
 	}
 	status := integrationsdk.DeliveryStatusSucceeded
 	if err != nil || !result.Connected {
 		status = integrationsdk.DeliveryStatusFailed
 	}
 	receipt := integrationsdk.DeliveryReceipt{MessageID: receiptID, Status: status}
+	if enabled {
+		receipt.ResultRef = observation.Reference(err)
+		result.Details = json.RawMessage(`{"capture":true,"external_verified":false}`)
+	}
 	value := integrationsdk.ConnectionTestResult{Connection: connection, Operation: connectionTestOperation, Response: append(json.RawMessage(nil), result.Details...), Receipt: receipt}
 	completedAt := time.Now().UTC()
 	if code, ok := connector.ProviderErrorCodeOf(err); ok {

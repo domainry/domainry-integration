@@ -69,17 +69,25 @@ func run() (runErr error) {
 	if token == "" {
 		return errors.New("INTEGRATION_SERVICE_TOKEN is required")
 	}
-	cipher, err := configuredCipher(os.Getenv("INTEGRATION_MASTER_KEY"))
+	capture, err := configuredCapture(application.RuntimeID, os.Getenv)
 	if err != nil {
 		return err
 	}
-	providers, err := configuredProviders(strings.TrimSpace(os.Getenv("INTEGRATION_WEB_PROXY_ORIGIN")))
-	if err != nil {
-		return err
-	}
-	registry, err := connectormodule.NewFactory(connectormodule.Options{Providers: providers}).Registry()
-	if err != nil {
-		return err
+	var cipher modulehost.SecretMaterialCipher
+	var registry modulehost.ProviderRegistry
+	if capture == nil || !capture.Offline {
+		cipher, err = configuredCipher(os.Getenv("INTEGRATION_MASTER_KEY"))
+		if err != nil {
+			return err
+		}
+		providers, err := configuredProviders(strings.TrimSpace(os.Getenv("INTEGRATION_WEB_PROXY_ORIGIN")))
+		if err != nil {
+			return err
+		}
+		registry, err = connectormodule.NewFactory(connectormodule.Options{Providers: providers}).Registry()
+		if err != nil {
+			return err
+		}
 	}
 	path := strings.TrimSpace(os.Getenv("INTEGRATION_SQLITE_PATH"))
 	if path == "" {
@@ -95,7 +103,7 @@ func run() (runErr error) {
 	dialect, _ := ormdialect.New(ormdialect.SQLite)
 	host := &standaloneHost{database: database, dialect: dialect.WithSchema(""), providers: registry, cipher: cipher}
 	startupFailure = logging.Failure{Stage: "module_assembly"}
-	service, err := saasassembly.Open(ctx, application, host, token, saasassembly.Options{ConnectorCatalog: connectorscatalog.Definitions})
+	service, err := saasassembly.Open(ctx, application, host, token, saasassembly.Options{ConnectorCatalog: connectorscatalog.Definitions, DevelopmentCapture: capture})
 	if err != nil {
 		return err
 	}

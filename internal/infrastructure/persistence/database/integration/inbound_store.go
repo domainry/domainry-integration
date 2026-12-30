@@ -30,7 +30,14 @@ func (s *OperationsStore) AcceptWebhook(ctx context.Context, request integration
 	if !ok {
 		return integrationmodel.WebhookReceipt{}, fmt.Errorf("Integration provider %s/%s does not support webhooks", connection.ConnectorKey, connection.ProviderKey)
 	}
-	secrets, err := s.delivery.secrets.ResolveSecretReferences(ctx, request.TenantID, connection.SecretRefs)
+	var secrets map[string]string
+	if s.delivery.capture.Offline() {
+		if ctx.Value(localEventContext{}) != s {
+			return integrationmodel.WebhookReceipt{}, fmt.Errorf("offline ingress requires a stored development event")
+		}
+	} else {
+		secrets, err = s.delivery.secrets.ResolveSecretReferences(ctx, request.TenantID, connection.SecretRefs)
+	}
 	if err != nil {
 		return integrationmodel.WebhookReceipt{}, err
 	}
@@ -41,6 +48,9 @@ func (s *OperationsStore) AcceptWebhook(ctx context.Context, request integration
 	})
 	if err != nil {
 		return integrationmodel.WebhookReceipt{}, fmt.Errorf("verify Integration webhook: %w", err)
+	}
+	if err := s.delivery.capture.CheckEvent(connection.Key, verified.EventType); err != nil {
+		return integrationmodel.WebhookReceipt{}, err
 	}
 	if verified.Security != nil && !verified.Security.SignatureVerified {
 		return integrationmodel.WebhookReceipt{}, fmt.Errorf("Integration webhook signature is not verified")
@@ -54,6 +64,11 @@ func (s *OperationsStore) AcceptWebhook(ctx context.Context, request integration
 	ownerUserID, err := connectionOwnerUserID(ctx, s.database, s.dialect, request.TenantID, request.ConnectionKey)
 	if err != nil {
 		return integrationmodel.WebhookReceipt{}, err
+	}
+	// An offline binding is installation-owned. The reserved creator is
+	// provenance, never an Identity account.
+	if s.delivery.capture.Offline() && s.delivery.capture.Reserved(request.ConnectionKey) && ownerUserID == "manifest" {
+		ownerUserID = ""
 	}
 	verified.Payload, err = integrationWebhookEventPayload(verified.Payload, request.ConnectorKey, request.ConnectionKey, ownerUserID)
 	if err != nil {
@@ -108,8 +123,7 @@ func (s *OperationsStore) acceptEvent(ctx context.Context, request integrationmo
 		return integrationmodel.Event{}, false, err
 	}
 	if existing, err := s.GetEvent(ctx, request.TenantID, id); err == nil {
-		existing.ConnectorKey, existing.ConnectionKey = request.ConnectorKey, request.ConnectionKey
-		return existing, false, nil
+		return duplicateWebhookEvent(existing, request)
 	}
 	now := request.ReceivedAt.UTC()
 	statement, args, err := query.NewInsertBuilder(s.dialect, "_integration_events").Columns("event_id", "tenant_id", "provider", "event_type", "external_id", "status", "payload_json", "mapping_key", "target_type", "execution_json", "error", "attempt_count", "next_retry_at", "last_attempt_at", "lease_owner", "lease_expires_at", "fencing_token", "received_at", "updated_at").Values(id, request.TenantID, providerKey, verified.EventType, verified.ExternalID, "received", string(verified.Payload), "", "", "{}", nil, 0, int64(0), int64(0), "", int64(0), 0, now.UnixMilli(), now.UnixMilli()).Build()
@@ -118,13 +132,32 @@ func (s *OperationsStore) acceptEvent(ctx context.Context, request integrationmo
 	}
 	if _, err := s.database.ExecContext(ctx, statement, args...); err != nil {
 		if existing, readErr := s.GetEvent(ctx, request.TenantID, id); readErr == nil {
-			return existing, false, nil
+			return duplicateWebhookEvent(existing, request)
 		}
 		return integrationmodel.Event{}, false, fmt.Errorf("accept Integration event: %w", err)
 	}
 	event, err := s.GetEvent(ctx, request.TenantID, id)
 	event.ConnectorKey, event.ConnectionKey = request.ConnectorKey, request.ConnectionKey
 	return event, true, err
+}
+
+// External IDs are unique per tenant and provider. Never relabel an existing
+// receipt with the incoming connection, including on a concurrent insert.
+func duplicateWebhookEvent(event integrationmodel.Event, request integrationmodel.WebhookRequest) (integrationmodel.Event, bool, error) {
+	var payload struct {
+		Origin struct {
+			Connector  string `json:"connector_key"`
+			Connection string `json:"connection_key"`
+		} `json:"_integration_context"`
+	}
+	if json.Unmarshal(event.Payload, &payload) != nil ||
+		payload.Origin.Connector == "" || payload.Origin.Connection == "" ||
+		payload.Origin.Connector != strings.TrimSpace(request.ConnectorKey) ||
+		payload.Origin.Connection != strings.TrimSpace(request.ConnectionKey) {
+		return integrationmodel.Event{}, false, fmt.Errorf("Integration webhook event connection mismatch")
+	}
+	event.ConnectorKey, event.ConnectionKey = payload.Origin.Connector, payload.Origin.Connection
+	return event, false, nil
 }
 
 func (s *OperationsStore) ListEvents(ctx context.Context, filter integrationmodel.EventQuery) ([]integrationmodel.Event, error) {
@@ -316,6 +349,13 @@ func (s *OperationsStore) processEvent(ctx context.Context, event integrationmod
 	principal := integrationsdk.TriggerPrincipal{}
 	if value, ok := integrationPayloadPath(payload, "_integration_context.owner_user_id"); ok {
 		principal.OwnerUserID = strings.TrimSpace(fmt.Sprint(value))
+		// Revalidate installation ownership on a saved event as well as at intake.
+		if policy := s.delivery.capture; policy.Offline() && principal.OwnerUserID == "manifest" && policy.TenantID() == event.TenantID && policy.Reserved(mapping.ConnectionKey) {
+			key, ok := integrationPayloadPath(payload, "_integration_context.connection_key")
+			if ok && key == mapping.ConnectionKey {
+				principal.OwnerUserID = ""
+			}
+		}
 	}
 	identityProvider, identitySubject, identityName := strings.TrimSpace(mapping.ExternalIdentity.Provider), "", ""
 	if identityProvider == "" {

@@ -3,11 +3,9 @@ package integration
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	connector "github.com/domainry/domainry-connector-sdk"
@@ -147,54 +145,16 @@ func cancelMaterializedProviderStream(ctx context.Context, database sqlhost.DBTX
 	return err
 }
 
-// restartProviderStreamsReferencingSecret fences sessions in the same owner
-// transaction as secret mutation, so no checkpoint using stale material can
-// commit after the credential change becomes visible.
-func restartProviderStreamsReferencingSecret(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, tenantID, secretKey string, now time.Time) ([]string, error) {
-	statement, args, err := query.NewSelectBuilder(dialect, "_integration_connections").Columns("connection_key", "secret_refs_json").Where(query.Equal("tenant_id", strings.TrimSpace(tenantID))).Build()
+func restartConnectionStreams(ctx context.Context, database sqlhost.DBTX, dialect modulehost.Dialect, subjectLifecycle *SubjectLifecyclePersistence, tenantID, connectionKey string, now time.Time) error {
+	update, values, err := query.NewUpdateBuilder(dialect, providerRunTable).
+		Set("status", "ready").Set("due_at", now.UTC().UnixMilli()).Set("last_error_code", "").Set("attempt_count", 0).
+		Set("lease_owner", "").Set("lease_expires_at", int64(0)).SetExpression("fencing_token", query.Add(query.Column("fencing_token"), query.Value(1))).Set("updated_at", now.UTC().UnixMilli()).
+		Where(query.And(subjectRowsWriteAllowed(subjectLifecycle, dialect, tenantID, providerRunTable, ""), query.Equal("tenant_id", tenantID), query.Equal("connection_key", connectionKey), query.Equal("run_kind", providerRunKindStream), query.NotEqual("status", "cancelled"))).Build()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	rows, err := database.QueryContext(ctx, statement, args...)
-	if err != nil {
-		return nil, err
+	if _, err := database.ExecContext(ctx, update, values...); err != nil && err != sql.ErrNoRows {
+		return err
 	}
-	var keys []string
-	for rows.Next() {
-		var connectionKey, refsJSON string
-		if err := rows.Scan(&connectionKey, &refsJSON); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		refs := map[string]string{}
-		if json.Unmarshal([]byte(refsJSON), &refs) != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("decode Integration connection secret references")
-		}
-		for _, ref := range refs {
-			if ref == "secret:"+strings.TrimSpace(secretKey) {
-				keys = append(keys, connectionKey)
-				break
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, err
-	}
-	_ = rows.Close()
-	sort.Strings(keys)
-	for _, connectionKey := range keys {
-		update, values, err := query.NewUpdateBuilder(dialect, providerRunTable).
-			Set("status", "ready").Set("due_at", now.UTC().UnixMilli()).Set("last_error_code", "").Set("attempt_count", 0).
-			Set("lease_owner", "").Set("lease_expires_at", int64(0)).SetExpression("fencing_token", query.Add(query.Column("fencing_token"), query.Value(1))).Set("updated_at", now.UTC().UnixMilli()).
-			Where(query.And(subjectRowsWriteAllowed(subjectLifecycle, dialect, tenantID, providerRunTable, ""), query.Equal("tenant_id", tenantID), query.Equal("connection_key", connectionKey), query.Equal("run_kind", providerRunKindStream), query.NotEqual("status", "cancelled"))).Build()
-		if err != nil {
-			return nil, err
-		}
-		if _, err := database.ExecContext(ctx, update, values...); err != nil && err != sql.ErrNoRows {
-			return nil, err
-		}
-	}
-	return keys, nil
+	return nil
 }

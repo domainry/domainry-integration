@@ -11,6 +11,7 @@ import (
 
 	integrationsdk "github.com/domainry/domainry-integration-sdk"
 	integrationmodel "github.com/domainry/domainry-integration/internal/domain/integration/model"
+	"github.com/domainry/domainry-integration/internal/transport/http/projection"
 )
 
 func (h *handler) managementHandlers() map[string]http.HandlerFunc {
@@ -303,7 +304,7 @@ func (h *handler) disableConnection(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	value, err := h.management.SetConnectionStatus(r.Context(), tenantID, strings.TrimSpace(r.PathValue("connectionKey")), "disabled", actorID)
+	value, err := h.management.SetConnectionStatus(r.Context(), tenantID, strings.TrimSpace(r.PathValue("connectionKey")), "inactive", actorID)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -321,8 +322,9 @@ func (h *handler) testConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value, err := h.management.TestConnection(r.Context(), tenantID, strings.TrimSpace(r.PathValue("connectionKey")), input)
+	value, err = projection.ProbeResponse(value, err)
 	if err != nil {
-		writeManagementError(w, err)
+		writeError(w, http.StatusBadRequest, "backend.integration.management_failed")
 		return
 	}
 	writeJSON(w, http.StatusOK, value)

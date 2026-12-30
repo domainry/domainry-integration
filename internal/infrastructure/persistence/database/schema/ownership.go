@@ -4,6 +4,8 @@ import "github.com/domainry/domainry-foundation/schemaownership"
 
 const (
 	MigrationOwner                           = "integration"
+	IntegrationScenarioTable                 = "_integration_development_state"
+	IntegrationExecutionBoundaryTable        = "_integration_execution_boundary"
 	IntegrationConnectionAccountsTable       = "_integration_connection_accounts"
 	IntegrationConnectionsTable              = "_integration_connections"
 	IntegrationEventsTable                   = "_integration_events"
@@ -26,6 +28,10 @@ const (
 )
 
 var tableOwnership = []schemaownership.Table{
+	{Name: IntegrationScenarioTable, Owner: MigrationOwner, Kind: schemaownership.KindState, TenantScope: schemaownership.ScopeTenant,
+		RetentionClass: schemaownership.RetentionTechnicalTTL, PrimaryKey: []string{"id"}, BoundedQueryPath: "single tenant, connection and resource or command key", DeletionPolicy: "development only, bounded snapshots and replies expire after 24 hours or reset"},
+	{Name: IntegrationExecutionBoundaryTable, Owner: MigrationOwner, Kind: schemaownership.KindState, TenantScope: schemaownership.ScopeInstallation,
+		RetentionClass: schemaownership.RetentionProduct, PrimaryKey: []string{"id"}, BoundedQueryPath: "singleton installation key", DeletionPolicy: "immutable until the entire installation is removed"},
 	{
 		Name: IntegrationConnectionAccountsTable, Owner: MigrationOwner, Kind: schemaownership.KindRelation, TenantScope: schemaownership.ScopeTenant,
 		RetentionClass: schemaownership.RetentionUserErase, PrimaryKey: []string{"id"},

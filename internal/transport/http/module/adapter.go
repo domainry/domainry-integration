@@ -69,6 +69,7 @@ func NewAdapter(binding integrationsdk.Binding) (modulehttp.Adapter, error) {
 		return nil, err
 	}
 	handlers := h.handlers()
+	developmentHandlers(binding, handlers)
 	for _, route := range routes {
 		key := strings.TrimSpace(route.Action.Key)
 		implementation, found := handlers[key]

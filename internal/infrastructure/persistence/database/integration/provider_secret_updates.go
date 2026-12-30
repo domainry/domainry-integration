@@ -10,6 +10,12 @@ import (
 const providerSecretUpdateTimeout = 5 * time.Second
 
 func (s *DeliveryStore) resolveProviderSecrets(ctx context.Context, tenantID string, references map[string]string) (resolvedProviderSecrets, error) {
+	if s.capture.Offline() {
+		if len(references) > 0 || tenantID != s.capture.TenantID() {
+			return resolvedProviderSecrets{}, errors.New("offline installation denies credential resolution")
+		}
+		return resolvedProviderSecrets{}, nil
+	}
 	if resolver, ok := s.secrets.(SecretSnapshotResolver); ok {
 		return resolver.ResolveSecretReferencesSnapshot(ctx, tenantID, references)
 	}
@@ -23,6 +29,9 @@ func (s *DeliveryStore) resolveProviderSecrets(ctx context.Context, tenantID str
 func (s *DeliveryStore) persistProviderSecretUpdates(ctx context.Context, tenantID string, references map[string]string, versions map[string]providerSecretVersion, updates map[string]string, providerErr error) error {
 	if len(updates) == 0 {
 		return providerErr
+	}
+	if s.capture.Offline() {
+		return errors.New("offline installation denies secret updates")
 	}
 	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), providerSecretUpdateTimeout)
 	defer cancel()

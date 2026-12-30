@@ -16,6 +16,7 @@ func (s *OperationsStore) ProcessDueEvents(ctx context.Context, workerID string,
 	if limit <= 0 || limit > 500 {
 		limit = 25
 	}
+	drainErr := s.drainScenarioEvents(ctx, limit)
 	now := time.Now().UTC()
 	nowMillis := now.UnixMilli()
 	due, args, err := query.NewSelectBuilder(s.dialect, "_integration_events").
@@ -78,6 +79,9 @@ func (s *OperationsStore) ProcessDueEvents(ctx context.Context, workerID string,
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
+	}
+	if firstErr == nil {
+		firstErr = drainErr
 	}
 	return processed, firstErr
 }

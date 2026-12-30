@@ -66,8 +66,9 @@ func normalizeProviderConnection(provider connector.Adapter, connection connecto
 		if _, exists := declaredSecrets[strings.TrimSpace(key)]; !exists {
 			return connection, fmt.Errorf("Integration Provider secret field %q is not declared", key)
 		}
-		if strings.TrimSpace(reference) == "" {
-			return connection, fmt.Errorf("Integration Provider secret reference %q is empty", key)
+		kind, ref, ok := strings.Cut(reference, ":")
+		if !ok || strings.TrimSpace(ref) == "" || ref != strings.TrimSpace(ref) || (kind != "secret" && kind != "env" && !strings.HasPrefix(reference, oauthApplicationClientIDReferencePrefix) && !strings.HasPrefix(reference, oauthApplicationClientSecretReferencePrefix)) {
+			return connection, fmt.Errorf("Integration Provider secret reference %q is invalid", key)
 		}
 	}
 	if requireReady {

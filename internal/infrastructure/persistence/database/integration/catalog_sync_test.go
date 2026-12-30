@@ -26,7 +26,7 @@ func TestConnectorCatalogPublishesSharedDefinitionsWithProviderOverlay(t *testin
 			},
 		}},
 	}
-	if err := SyncConnectorCatalog(t.Context(), definitions, catalog, []connector.ProviderDescriptor{descriptor}); err != nil {
+	if err := SyncConnectorCatalog(t.Context(), definitions, catalog, []LoadedProvider{{ProviderDescriptor: descriptor, SupportsProbe: true}}); err != nil {
 		t.Fatal(err)
 	}
 	definition, found, err := definitions.Get(t.Context(), metadatasdk.DefinitionOwnerIntegration, integrationConnectorDefinitionKind, "crm")
@@ -45,8 +45,23 @@ func TestConnectorCatalogPublishesSharedDefinitionsWithProviderOverlay(t *testin
 	}
 	providers, _ := projected["providers"].([]any)
 	operations, _ := projected["operations"].([]any)
-	if len(providers) != 1 || providers[0].(map[string]any)["key"] != "probe" || len(operations) != 1 || operations[0].(map[string]any)["key"] != "lookup" {
+	if len(providers) != 1 || providers[0].(map[string]any)["key"] != "probe" || providers[0].(map[string]any)["supports_connection_probe"] != true || len(operations) != 1 || operations[0].(map[string]any)["key"] != "lookup" {
 		t.Fatalf("provider overlay missing: %#v", projected)
+	}
+	var registered struct {
+		Providers []struct {
+			Contracts map[string]struct {
+				Mode     string `json:"mode"`
+				Contract string `json:"contract_sha256"`
+			} `json:"operation_contracts"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(definition.Payload, &registered); err != nil || len(registered.Providers) != 1 {
+		t.Fatal("provider contracts", err)
+	}
+	lookup := registered.Providers[0].Contracts["lookup"]
+	if lookup.Mode != string(connector.ModeCall) || lookup.Contract != descriptor.Operations[0].ContractSHA256 {
+		t.Fatal("lost provider contract", lookup)
 	}
 	items, err := NewCatalogStore(definitions).ListConnectorDefinitions(t.Context())
 	if err != nil || len(items) != 1 || items[0].Key != "crm" || items[0].DisplayName != "Customer CRM" {
@@ -84,5 +99,30 @@ func TestConnectorCatalogReplacementDisablesOmittedDefinitionsAndRetainsHistory(
 	})
 	if err != nil || !found || !strings.Contains(string(version.Payload), `"name":"CRM"`) {
 		t.Fatalf("immutable connector history missing: %#v found=%v err=%v", version, found, err)
+	}
+}
+
+func TestCatalogDocumentCannotSelfRegisterAProbe(t *testing.T) {
+	definitions := newTestDefinitionStore()
+	catalog := []connector.ConnectorDefinition{{
+		Key: "crm", Name: "CRM",
+		Payload: json.RawMessage(`{"key":"crm","providers":[{"key":"unused","registered":true,"supports_connection_probe":true,"oauth_scope_requirements":{"probe":[[]]}}]}`),
+	}}
+	if err := SyncConnectorCatalog(t.Context(), definitions, catalog, nil); err != nil {
+		t.Fatal(err)
+	}
+	items, err := NewCatalogStore(definitions).ListConnectorDefinitions(t.Context())
+	if err != nil || len(items) != 1 {
+		t.Fatal("missing catalog", err)
+	}
+	var doc struct {
+		Providers []struct {
+			Registered bool               `json:"registered"`
+			Probe      bool               `json:"supports_connection_probe"`
+			Scopes     *ScopeRequirements `json:"oauth_scope_requirements"`
+		} `json:"providers"`
+	}
+	if err = json.Unmarshal(items[0].Definition, &doc); err != nil || len(doc.Providers) != 1 || doc.Providers[0].Registered || doc.Providers[0].Probe || doc.Providers[0].Scopes != nil {
+		t.Fatal("static catalog advertised an executable adapter", err)
 	}
 }

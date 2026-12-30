@@ -14,7 +14,14 @@ import (
 	monitoringmodulehost "github.com/domainry/domainry-monitoring-sdk/modulehost"
 )
 
+type Development = integrationmodel.Development
+
+func (b *Binding) SetDevelopment(d Development) { b.development = d }
+func (b *Binding) Development() Development     { return b.development }
+
 type Binding struct {
+	development       Development
+	captureAudience   string
 	mode              integrationsdk.DeploymentMode
 	service           *integrationapplication.Service
 	management        integrationsdk.Management
@@ -31,14 +38,14 @@ type Binding struct {
 	monitoringRuntime *monitoringmodel.RuntimeState
 }
 
-func NewBinding(mode integrationsdk.DeploymentMode, service *integrationapplication.Service, management integrationsdk.Management, workers ...integrationsdk.LocalWorkers) (*Binding, error) {
+func NewBinding(mode integrationsdk.DeploymentMode, captureAudience string, service *integrationapplication.Service, management integrationsdk.Management, workers ...integrationsdk.LocalWorkers) (*Binding, error) {
 	accounts, accountsOK := management.(integrationsdk.ConnectionAccounts)
 	accountAdmin, accountAdminOK := management.(integrationsdk.ConnectionAccountAdministration)
 	apiKeys, apiKeysOK := management.(integrationsdk.APIKeyAuthentication)
 	if !accountsOK || !accountAdminOK || !apiKeysOK {
 		return nil, fmt.Errorf("Integration connection account stores are required")
 	}
-	binding := &Binding{mode: mode, service: service, management: management, apiKeys: apiKeys, accounts: accounts, accountAdmin: accountAdmin}
+	binding := &Binding{mode: mode, captureAudience: captureAudience, service: service, management: management, apiKeys: apiKeys, accounts: accounts, accountAdmin: accountAdmin}
 	if len(workers) != 0 {
 		binding.workers = workers[0]
 	}
@@ -67,7 +74,10 @@ func (b *Binding) Descriptor() integrationsdk.Descriptor {
 	if b.routed != nil {
 		capabilities = append(capabilities, "inbound.routed_webhooks.accept")
 	}
-	return integrationsdk.Descriptor{ProtocolVersion: integrationsdk.ProtocolVersionV1, Mode: b.mode, Capabilities: capabilities}
+	if b.captureAudience != "" {
+		capabilities = append(capabilities, "delivery.development_capture")
+	}
+	return integrationsdk.Descriptor{Audience: b.captureAudience, ProtocolVersion: integrationsdk.ProtocolVersionV1, Mode: b.mode, Capabilities: capabilities}
 }
 func (b *Binding) Catalog() integrationsdk.Catalog                           { return catalogBinding{b} }
 func (b *Binding) Requirements() integrationsdk.Requirements                 { return requirementsBinding{b} }

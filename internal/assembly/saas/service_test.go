@@ -113,7 +113,7 @@ func TestServiceMatchesIntegrationSDKRemoteContract(t *testing.T) {
 		t.Fatalf("remote descriptor=%+v err=%v", binding.Descriptor(), err)
 	}
 	provider, ok := binding.(modulehttp.Provider)
-	if !ok || len(provider.HTTPAdapters()) != 1 || len(provider.HTTPAdapters()[0].Routes()) != 53 {
+	if !ok || len(provider.HTTPAdapters()) != 1 || len(provider.HTTPAdapters()[0].Routes()) != len(integrationsdk.IntegrationHTTPAdapterContract().Routes) {
 		t.Fatalf("SaaS Integration HTTP adapters=%v", provider)
 	}
 	if values, err := binding.Catalog().ListConnectorDefinitions(t.Context()); err != nil || len(values) < 50 {

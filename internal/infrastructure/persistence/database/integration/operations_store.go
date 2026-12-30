@@ -14,6 +14,7 @@ import (
 	integrationsdk "github.com/domainry/domainry-integration-sdk"
 	"github.com/domainry/domainry-integration-sdk/modulehost"
 	integrationmodel "github.com/domainry/domainry-integration/internal/domain/integration/model"
+	"github.com/domainry/domainry-integration/internal/infrastructure/connectortransport/capture"
 	metadatasdk "github.com/domainry/domainry-metadata-sdk"
 	"github.com/domainry/domainry-orm/query"
 	"github.com/domainry/domainry-orm/sqlhost"
@@ -37,6 +38,10 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 	if err := request.ValidateContent(); err != nil {
 		return integrationmodel.ProviderCallResult{}, err
 	}
+	capturing, err := s.delivery.capture.Check(request.TenantID, request.ConnectionKey, request.ConnectorKey, "")
+	if err != nil {
+		return integrationmodel.ProviderCallResult{}, err
+	}
 	request = freezeProviderContentRequest(request)
 	if request.Source.RecordID != "" {
 		if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, request.TenantID, subjectFenceReference{"resource", request.Source.ObjectKey, request.Source.RecordID}); err != nil {
@@ -48,15 +53,30 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 			return integrationmodel.ProviderCallResult{}, err
 		}
 	}
+	release, err := s.delivery.capture.Lock(ctx)
+	if err != nil {
+		return integrationmodel.ProviderCallResult{}, err
+	}
+	defer release()
 	invocationID, err := operationInvocationID(request.TenantID, request.RequestID)
 	if err != nil {
 		return integrationmodel.ProviderCallResult{}, err
 	}
 	if current, err := s.GetInvocation(ctx, request.TenantID, invocationID); err == nil {
-		if !sameGuardedProviderRequest(request, current) {
+		if s.delivery.capture != nil && (current.ConnectionKey != request.ConnectionKey || current.ConnectorKey != request.ConnectorKey || current.Operation != request.Operation) {
+			return integrationmodel.ProviderCallResult{}, capture.ErrDenied
+		}
+		if !s.delivery.capture.Offline() && !sameGuardedProviderRequest(request, current) {
 			return integrationmodel.ProviderCallResult{}, fmt.Errorf("Integration guarded invocation identity conflicts")
 		}
 		if current.Status == "succeeded" {
+			if s.delivery.capture.Offline() {
+				raw, err := s.delivery.replayScenario(ctx, request.TenantID, request.ConnectionKey, invocationID, request.Operation, request.Payload, scenarioActor(request))
+				if err != nil {
+					return integrationmodel.ProviderCallResult{}, err
+				}
+				return integrationmodel.ProviderCallResult{Invocation: current, Response: raw}, nil
+			}
 			if request.PersistenceMode == integrationmodel.ProviderCallPersistenceSensitive {
 				return integrationmodel.ProviderCallResult{Invocation: current}, nil
 			}
@@ -86,6 +106,9 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 			return integrationmodel.ProviderCallResult{}, fmt.Errorf("Integration account read target changed before execution")
 		}
 	}
+	if err := s.delivery.capture.CheckOperation(connection.Key, operation.Key, string(operation.Mode), operation.ContractSHA256); err != nil {
+		return integrationmodel.ProviderCallResult{}, err
+	}
 	resolvedSecrets, err := s.delivery.resolveProviderSecrets(ctx, request.TenantID, connection.SecretRefs)
 	if err != nil {
 		return integrationmodel.ProviderCallResult{}, err
@@ -97,7 +120,25 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 		}
 	}
 	deliveryRequest := integrationmodel.DeliveryRequest{MessageID: request.RequestID, DeduplicationKey: request.RequestID, TenantID: request.TenantID, ConnectorKey: request.ConnectorKey, ConnectionKey: request.ConnectionKey, Operation: request.Operation, Payload: request.Payload}
-	if err := s.prepareProviderInvocation(ctx, invocationID, deliveryRequest, connection, request); err != nil {
+	var scope *capture.Scope
+	if capturing {
+		ctx, scope, err = s.delivery.capture.Begin(ctx, request.TenantID, connection.Key, connection.ConnectorKey, connection.ProviderKey, request.Operation, invocationID)
+		if err != nil {
+			return integrationmodel.ProviderCallResult{}, err
+		}
+		if scope.Scenario != nil {
+			if err = s.delivery.loadScenario(ctx, scope, request.Payload, scenarioActor(request)); err != nil {
+				return integrationmodel.ProviderCallResult{}, err
+			}
+			err = s.delivery.prepareInvocationWithMetadata(ctx, invocationID, deliveryRequest, connection, scope.Metadata())
+		} else {
+			meta, _ := json.Marshal(scope.Metadata())
+			err = s.delivery.insertInvocation(ctx, invocationID, deliveryRequest, connection, meta)
+		}
+	} else {
+		err = s.prepareProviderInvocation(ctx, invocationID, deliveryRequest, connection, request)
+	}
+	if err != nil {
 		return integrationmodel.ProviderCallResult{}, err
 	}
 	started := time.Now()
@@ -113,13 +154,20 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 	}
 	result, callErr := provider.Call(ctx, callRequest)
 	callErr = s.delivery.persistProviderSecretUpdates(ctx, request.TenantID, connection.SecretRefs, resolvedSecrets.Versions, result.SecretUpdates, callErr)
+	callErr = scope.Verify(callErr)
 	status, errorText := "succeeded", ""
 	if callErr != nil {
 		status, errorText = "failed", callErr.Error()
 	}
 	metadataValue := map[string]any{"resource_health": result.ResourceHealth}
 	responseRef := result.ResponseRef
-	if request.PersistenceMode == integrationmodel.ProviderCallPersistenceSensitive {
+	if capturing {
+		metadataValue = scope.Metadata()
+		responseRef = scope.Reference(callErr)
+		if callErr != nil {
+			errorText = "development capture failed"
+		}
+	} else if request.PersistenceMode == integrationmodel.ProviderCallPersistenceSensitive {
 		metadataValue = sensitiveInvocationMetadata(request)
 		responseRef = ""
 		if callErr != nil {
@@ -134,7 +182,11 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 	}
 	metadata, _ := json.Marshal(metadataValue)
 	completedAt := time.Now().UTC()
-	statement, args, err := query.NewUpdateBuilder(s.dialect, "_integration_invocations").Set("status", status).Set("duration_ms", time.Since(started).Milliseconds()).Set("response_ref", responseRef).Set("error", errorText).Set("metadata_json", string(metadata)).Set("updated_at", completedAt.UnixMilli()).Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, request.TenantID, "_integration_invocations", invocationID), query.And(query.Equal("tenant_id", request.TenantID), query.Equal("invocation_id", invocationID)))).Build()
+	update := query.NewUpdateBuilder(s.dialect, "_integration_invocations").Set("status", status).Set("duration_ms", time.Since(started).Milliseconds()).Set("response_ref", responseRef).Set("error", errorText).Set("metadata_json", string(metadata)).Set("updated_at", completedAt.UnixMilli())
+	if scope != nil {
+		update = update.Set("capture_expires_at", scope.ExpiresAt().UnixMilli())
+	}
+	statement, args, err := update.Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, request.TenantID, "_integration_invocations", invocationID), query.And(query.Equal("tenant_id", request.TenantID), query.Equal("invocation_id", invocationID)))).Build()
 	if err != nil {
 		return integrationmodel.ProviderCallResult{}, err
 	}
@@ -151,6 +203,19 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 		return integrationmodel.ProviderCallResult{}, affectedErr
 	} else if affected != 1 {
 		return integrationmodel.ProviderCallResult{}, fmt.Errorf("Integration invocation completion changed")
+	}
+	if scope != nil {
+		if callErr == nil && scope.Scenario != nil {
+			if request.PersistenceMode != integrationmodel.ProviderCallPersistenceSensitive {
+				scope.Scenario.Reply = result.Payload
+			}
+			if err := s.delivery.commitScenario(ctx, tx, scope); err != nil {
+				return integrationmodel.ProviderCallResult{}, err
+			}
+		}
+		if err := ExpireCaptureSummaries(ctx, tx, s.dialect, s.delivery.capture, completedAt); err != nil {
+			return integrationmodel.ProviderCallResult{}, err
+		}
 	}
 	if code, ok := connector.ProviderErrorCodeOf(callErr); ok {
 		if code == "google.http_429" {
@@ -255,7 +320,15 @@ func (s *OperationsStore) ListInvocations(ctx context.Context, filter integratio
 		}
 		values = append(values, value)
 	}
-	return values, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(filter.Operation) == connectionTestOperation {
+		if err := s.projectProbeHistory(ctx, filter.TenantID, values); err != nil {
+			return nil, err
+		}
+	}
+	return values, nil
 }
 
 func (s *OperationsStore) GetInvocation(ctx context.Context, tenantID, id string) (integrationmodel.Invocation, error) {
@@ -270,6 +343,9 @@ func (s *OperationsStore) GetInvocation(ctx context.Context, tenantID, id string
 	value, err := scanInvocation(s.database.QueryRowContext(ctx, statement, args...))
 	if err == sql.ErrNoRows {
 		return integrationmodel.Invocation{}, fmt.Errorf("Integration invocation %q was not found", id)
+	}
+	if err == nil && value.Operation == connectionTestOperation {
+		err = s.projectProbeHistory(ctx, tenantID, []integrationmodel.Invocation{value})
 	}
 	return value, err
 }
@@ -295,6 +371,7 @@ func scanInvocation(row rowScanner) (integrationmodel.Invocation, error) {
 			return value, fmt.Errorf("decode Integration invocation metadata: %w", err)
 		}
 	}
+	value.Metadata = capture.ProjectEvidence(value.Metadata, time.Now())
 	return value, nil
 }
 

@@ -3,6 +3,8 @@
 package module
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/domainry/domainry-foundation/schemaownership"
@@ -35,6 +37,7 @@ func ConnectionAccountSubjectForPrincipal(principal identitysdk.Principal, permi
 }
 
 type Options = moduleassembly.Options
+type DevelopmentCapture = moduleassembly.DevelopmentCapture
 type Factory = moduleassembly.Factory
 
 const MigrationOwner = databaseschema.MigrationOwner
@@ -51,4 +54,9 @@ func OwnedTables() []string                    { return schemaownership.Names(Sc
 // supplied SDK Factory remains responsible for remote service calls.
 func NewSaaSFactory(remote integrationsdk.Factory) integrationsdk.Factory {
 	return saasassembly.NewFactory(remote)
+}
+
+// ManageDevelopmentScenario is only available on an explicitly offline host.
+func ManageDevelopmentScenario(ctx context.Context, b integrationsdk.Binding, p identitysdk.Principal, key, commandID string, input json.RawMessage) (json.RawMessage, error) {
+	return moduleassembly.ManageDevelopmentScenario(ctx, b, p, key, commandID, input)
 }

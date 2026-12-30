@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/domainry/domainry-foundation v0.2.42
 	github.com/domainry/domainry-identity-sdk v0.1.67
-	github.com/domainry/domainry-integration-sdk v0.1.37
+	github.com/domainry/domainry-integration-sdk v0.1.38
 	github.com/domainry/domainry-metadata-sdk v0.1.24
 	github.com/domainry/domainry-monitoring-sdk v0.2.12
 	github.com/domainry/domainry-orm v0.1.40
@@ -40,7 +40,7 @@ require (
 
 require (
 	github.com/domainry/domainry-connector-sdk v0.1.30
-	github.com/domainry/domainry-connectors v0.1.39
+	github.com/domainry/domainry-connectors v0.1.40
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

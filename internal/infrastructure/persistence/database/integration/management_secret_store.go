@@ -91,7 +91,7 @@ func (s *ManagementStore) UpsertSecret(ctx context.Context, tenantID, key, actor
 			if operationErr != nil {
 				return operationErr
 			}
-			affected, operationErr = restartProviderStreamsReferencingSecret(ctx, store.database, store.dialect, store.subjectLifecycle, tenantID, key, time.Now().UTC())
+			affected, operationErr = refreshSecretDependents(ctx, store.database, store.dialect, store.subjectLifecycle, tenantID, key, time.Now().UTC())
 			return operationErr
 		})
 		if err == nil {
@@ -214,7 +214,7 @@ func (s *ManagementStore) TransitionSecret(ctx context.Context, tenantID, key, t
 			if operationErr != nil {
 				return operationErr
 			}
-			affected, operationErr = restartProviderStreamsReferencingSecret(ctx, store.database, store.dialect, store.subjectLifecycle, tenantID, key, time.Now().UTC())
+			affected, operationErr = refreshSecretDependents(ctx, store.database, store.dialect, store.subjectLifecycle, tenantID, key, time.Now().UTC())
 			return operationErr
 		})
 		if err == nil {
@@ -277,7 +277,7 @@ func (s *ManagementStore) RotateSecret(ctx context.Context, tenantID, key, actor
 		if operationErr != nil {
 			return operationErr
 		}
-		affected, operationErr = restartProviderStreamsReferencingSecret(ctx, store.database, store.dialect, store.subjectLifecycle, tenantID, key, time.Now().UTC())
+		affected, operationErr = refreshSecretDependents(ctx, store.database, store.dialect, store.subjectLifecycle, tenantID, key, time.Now().UTC())
 		return operationErr
 	})
 	if err == nil {

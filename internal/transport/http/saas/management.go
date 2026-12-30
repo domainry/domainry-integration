@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	integrationsdk "github.com/domainry/domainry-integration-sdk"
+	"github.com/domainry/domainry-integration/internal/transport/http/projection"
 )
 
 func (h *handler) registerManagement() {
@@ -132,6 +133,7 @@ func (h *handler) testConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, e := h.management.TestConnection(r.Context(), tenant(r), r.PathValue("key"), input)
+	v, e = projection.ProbeResponse(v, e)
 	respond(w, v, e)
 }
 func (h *handler) listSecrets(w http.ResponseWriter, r *http.Request) {

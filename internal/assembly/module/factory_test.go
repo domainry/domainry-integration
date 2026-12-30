@@ -149,10 +149,10 @@ func TestFactoryAssemblesDeploymentNeutralModuleBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	routes := provider.HTTPAdapters()[0].Routes()
-	if len(routes) != 53 {
+	if len(routes) != 56 || len(routes) != len(integrationsdk.IntegrationHTTPAdapterContract().Routes) {
 		t.Fatalf("Integration product routes=%d", len(routes))
 	}
-	for _, required := range []string{"GET /integration/connectors", "PUT /integration/connections/{connectionKey}", "GET /integration/connection-accounts", "GET /integration/web-push/readiness", "POST /integration/routed-webhooks/{tenantID}/{connectorKey}/{connectionKey}"} {
+	for _, required := range []string{"GET /integration/development/{connectionKey}", "POST /integration/development/{connectionKey}/change", "POST /integration/development/{connectionKey}/dispatch", "GET /integration/connectors", "PUT /integration/connections/{connectionKey}", "GET /integration/connection-accounts", "GET /integration/web-push/readiness", "POST /integration/routed-webhooks/{tenantID}/{connectorKey}/{connectionKey}"} {
 		found := false
 		for _, route := range routes {
 			if route.Pattern() == required {

@@ -864,7 +864,7 @@ func (s *WorkerStore) ProcessDueCredentialExpirations(ctx context.Context, limit
 			return processed, err
 		}
 		if affected, _ := result.RowsAffected(); affected == 1 {
-			connections, restartErr := restartProviderStreamsReferencingSecret(ctx, s.database, s.dialect, s.subjectLifecycle, value.tenantID, value.key, s.now())
+			connections, restartErr := refreshSecretDependents(ctx, s.database, s.dialect, s.subjectLifecycle, value.tenantID, value.key, s.now())
 			if restartErr != nil {
 				return processed, restartErr
 			}

@@ -11,11 +11,13 @@ import (
 	connector "github.com/domainry/domainry-connector-sdk"
 	"github.com/domainry/domainry-integration-sdk/modulehost"
 	integrationmodel "github.com/domainry/domainry-integration/internal/domain/integration/model"
+	"github.com/domainry/domainry-integration/internal/infrastructure/connectortransport/capture"
 	metadatasdk "github.com/domainry/domainry-metadata-sdk"
 	"github.com/domainry/domainry-orm/query"
 )
 
 type RequirementsStore struct {
+	capture          *capture.Policy
 	database         modulehost.Database
 	dialect          modulehost.Dialect
 	providers        modulehost.ProviderRegistry
@@ -32,6 +34,16 @@ func (s *RequirementsStore) SynchronizeConnections(ctx context.Context, requirem
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if s.capture.Offline() {
+			if s.capture.TenantID() != requirement.TenantID {
+				return capture.ErrDenied
+			}
+			if !s.capture.Reserved(requirement.Key) {
+				continue
+			}
+			// Never merge production endpoints, resource settings or credentials.
+			requirement.Config = json.RawMessage(`{}`)
+		}
 		provider, found := s.providers.Provider(strings.TrimSpace(requirement.ConnectorKey), strings.TrimSpace(requirement.ProviderKey))
 		if !found {
 			return fmt.Errorf("Integration provider %s/%s required by connection %q is unavailable", requirement.ConnectorKey, requirement.ProviderKey, requirement.Key)
@@ -39,6 +51,28 @@ func (s *RequirementsStore) SynchronizeConnections(ctx context.Context, requirem
 		var config map[string]any
 		if err := json.Unmarshal(requirement.Config, &config); err != nil {
 			return fmt.Errorf("decode Integration connection %q config: %w", requirement.Key, err)
+		}
+		enabled, err := s.capture.Check(requirement.TenantID, requirement.Key, requirement.ConnectorKey, requirement.ProviderKey)
+		if err != nil {
+			return err
+		}
+		if enabled {
+			if config == nil {
+				config = map[string]any{}
+			}
+			for k, v := range s.capture.Defaults(requirement.ConnectorKey) {
+				if _, ok := config[k]; !ok {
+					config[k] = v
+				}
+			}
+			if err := s.capture.ValidateTarget(requirement.ConnectorKey, config, 0); err != nil {
+				return err
+			}
+			if requirement.Status == "" || requirement.Status == "configured" {
+				requirement.Status = "active"
+			}
+		} else if err := capture.RejectReservedDestination(requirement.ConnectorKey, config); err != nil {
+			return err
 		}
 		withDefaults, err := connector.ApplyConfigDefaults(provider.Descriptor().ConfigFields, config)
 		if err != nil {
@@ -54,19 +88,36 @@ func (s *RequirementsStore) SynchronizeConnections(ctx context.Context, requirem
 
 func (s *RequirementsStore) synchronizeConnection(ctx context.Context, requirement integrationmodel.ConnectionRequirement, provider connector.Adapter, providerAvailable bool, config map[string]any) error {
 	queryValue, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").
-		Columns("name", "status", "config_json", "secret_refs_json", "created_by").
+		Columns("name", "status", "config_json", "secret_refs_json", "created_by", "connector_key", "provider_key", "updated_at").
 		Where(query.And(query.Equal("tenant_id", requirement.TenantID), query.Equal("connection_key", requirement.Key))).Limit(1).Build()
 	if err != nil {
 		return fmt.Errorf("build Integration connection requirement lookup: %w", err)
 	}
-	var name, status, configJSON, secretRefsJSON, createdBy string
-	lookupErr := s.database.QueryRowContext(ctx, queryValue, args...).Scan(&name, &status, &configJSON, &secretRefsJSON, &createdBy)
+	var name, status, configJSON, secretRefsJSON, createdBy, existingConnector, existingProvider string
+	var previous int64
+	lookupErr := s.database.QueryRowContext(ctx, queryValue, args...).Scan(&name, &status, &configJSON, &secretRefsJSON, &createdBy, &existingConnector, &existingProvider, &previous)
 	if lookupErr != nil && lookupErr != sql.ErrNoRows {
 		return fmt.Errorf("lookup Integration connection requirement: %w", lookupErr)
 	}
+	// Logical keys are stable identities. A manifest change must never give a
+	// different adapter access to credentials stored under the old binding.
+	if lookupErr == nil && (existingConnector != requirement.ConnectorKey || existingProvider != requirement.ProviderKey) {
+		return fmt.Errorf("Integration connection %q is bound to a different connector or provider", requirement.Key)
+	}
+	if lookupErr == nil && s.capture.Reserved(requirement.Key) && createdBy != "manifest" {
+		return capture.ErrDenied
+	}
 	if lookupErr == nil {
 		var managed map[string]any
-		if json.Unmarshal([]byte(configJSON), &managed) == nil {
+		if err := json.Unmarshal([]byte(configJSON), &managed); err != nil || managed == nil {
+			return fmt.Errorf("invalid saved configuration for Integration connection %q", requirement.Key)
+		}
+		if createdBy != "manifest" {
+			// Validate the operator's actual configuration without layering new
+			// manifest values onto it or rewriting the operator's connection.
+			config = managed
+			requirement.Name = name
+		} else {
 			for key, value := range managed {
 				config[key] = value
 			}
@@ -93,12 +144,22 @@ func (s *RequirementsStore) synchronizeConnection(ctx context.Context, requireme
 			return fmt.Errorf("decode Integration connection %q secret references: %w", requirement.Key, err)
 		}
 	}
+	if s.capture.Reserved(requirement.Key) {
+		if err := s.capture.ValidateTarget(requirement.ConnectorKey, config, len(secretRefs)); err != nil {
+			return err
+		}
+	} else if err := capture.RejectReservedDestination(requirement.ConnectorKey, config); err != nil {
+		return err
+	}
 	normalized, err := normalizeProviderConnection(provider, connector.Connection{
 		Key: requirement.Key, TenantID: requirement.TenantID, ConnectorKey: requirement.ConnectorKey,
 		ProviderKey: requirement.ProviderKey, Name: requirement.Name, Status: requirement.Status, Config: config, SecretRefs: secretRefs,
 	}, requirement.Status == "active" || requirement.Status == "inactive")
 	if err != nil {
 		return fmt.Errorf("validate Integration connection %q: %w", requirement.Key, err)
+	}
+	if lookupErr == nil && createdBy != "manifest" {
+		return nil
 	}
 	config = normalized.Config
 	payload, err := json.Marshal(config)
@@ -107,15 +168,24 @@ func (s *RequirementsStore) synchronizeConnection(ctx context.Context, requireme
 	}
 	now := time.Now().UTC().UnixMilli()
 	if lookupErr == nil {
+		if name == requirement.Name && status == requirement.Status && configJSON == string(payload) {
+			return nil
+		}
+		now = max(now, previous+1)
 		update, updateArgs, buildErr := query.NewUpdateBuilder(s.dialect, "_integration_connections").
-			Set("connector_key", requirement.ConnectorKey).Set("provider_key", requirement.ProviderKey).
 			Set("name", requirement.Name).Set("status", requirement.Status).Set("config_json", string(payload)).Set("updated_at", now).
-			Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, requirement.TenantID, "_integration_connections", ownerID("connection_", requirement.TenantID, requirement.Key)), query.And(query.Equal("tenant_id", requirement.TenantID), query.Equal("connection_key", requirement.Key)))).Build()
+			Where(query.And(subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, requirement.TenantID, "_integration_connections", ownerID("connection_", requirement.TenantID, requirement.Key)), query.Equal("tenant_id", requirement.TenantID), query.Equal("connection_key", requirement.Key),
+				query.Equal("connector_key", existingConnector), query.Equal("provider_key", existingProvider),
+				query.Equal("created_by", "manifest"), query.Equal("updated_at", previous))).Build()
 		if buildErr != nil {
 			return fmt.Errorf("build Integration connection requirement update: %w", buildErr)
 		}
-		if _, err := s.database.ExecContext(ctx, update, updateArgs...); err != nil {
+		result, err := s.database.ExecContext(ctx, update, updateArgs...)
+		if err != nil {
 			return fmt.Errorf("update Integration connection requirement: %w", err)
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return fmt.Errorf("Integration connection %q changed during synchronization", requirement.Key)
 		}
 		return nil
 	}

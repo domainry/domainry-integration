@@ -49,7 +49,7 @@ func NewHandler(binding integrationsdk.Binding, serviceToken string) (http.Handl
 	if token == "" {
 		return nil, fmt.Errorf("Integration SaaS service token is required")
 	}
-	h := &handler{binding: binding, webPush: webPush.WebPushSubscriptions(), management: management.Management(), apiKeys: apiKeys.APIKeyAuthentication(), accounts: accounts.ConnectionAccounts(), accountAdmin: accountAdmin.ConnectionAccountAdministration(), operations: operations.Operations(), routedWebhooks: routed.RoutedWebhooks(), token: token, mux: http.NewServeMux()}
+	h := &handler{audience: binding.Descriptor().Audience, binding: binding, webPush: webPush.WebPushSubscriptions(), management: management.Management(), apiKeys: apiKeys.APIKeyAuthentication(), accounts: accounts.ConnectionAccounts(), accountAdmin: accountAdmin.ConnectionAccountAdministration(), operations: operations.Operations(), routedWebhooks: routed.RoutedWebhooks(), token: token, mux: http.NewServeMux()}
 	if port, ok := binding.(integrationsdk.ConnectionAccountReadsBinding); ok {
 		h.accountReads = port.ConnectionAccountReads()
 	}
@@ -70,6 +70,7 @@ func NewHandler(binding integrationsdk.Binding, serviceToken string) (http.Handl
 }
 
 type handler struct {
+	audience            string
 	oauthApplications   integrationsdk.OAuthApplications
 	oauthAuthorizations integrationsdk.OAuthAuthorizations
 	binding             integrationsdk.Binding
@@ -97,7 +98,8 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	provided := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-	if subtle.ConstantTimeCompare([]byte(provided), []byte(h.token)) != 1 || strings.TrimSpace(r.Header.Get("X-Domainry-Runtime-ID")) == "" {
+	runtimeID := strings.TrimSpace(r.Header.Get("X-Domainry-Runtime-ID"))
+	if subtle.ConstantTimeCompare([]byte(provided), []byte(h.token)) != 1 || runtimeID == "" || (h.audience != "" && runtimeID != h.audience) {
 		writeStatus(w, http.StatusUnauthorized, "integration.unauthorized")
 		return
 	}
@@ -142,7 +144,9 @@ func (h *handler) authenticateAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 func (h *handler) descriptor(w http.ResponseWriter, r *http.Request) {
 	descriptor := h.binding.Descriptor()
-	descriptor.Audience = strings.TrimSpace(r.Header.Get("X-Domainry-Runtime-ID"))
+	if descriptor.Audience == "" {
+		descriptor.Audience = strings.TrimSpace(r.Header.Get("X-Domainry-Runtime-ID"))
+	}
 	respond(w, descriptor, nil)
 }
 func (h *handler) eventMappingRequirements(w http.ResponseWriter, r *http.Request) {
