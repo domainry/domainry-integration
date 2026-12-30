@@ -629,6 +629,24 @@ func (s *OperationsStore) resolveExternalIdentity(ctx context.Context, tenantID,
 func integrationPayloadPath(payload map[string]any, path string) (any, bool) {
 	var current any = payload
 	for _, segment := range strings.Split(strings.TrimSpace(path), ".") {
+		// Select a unique form answer by its stable key. Field order can change.
+		if list, ok := current.([]any); ok && strings.HasPrefix(segment, "@") && len(segment) > 1 {
+			var found map[string]any
+			for _, item := range list {
+				row, _ := item.(map[string]any)
+				if row["key"] == segment[1:] {
+					if found != nil {
+						return nil, false
+					}
+					found = row
+				}
+			}
+			if found == nil {
+				return nil, false
+			}
+			current = found
+			continue
+		}
 		object, ok := current.(map[string]any)
 		if !ok {
 			return nil, false
