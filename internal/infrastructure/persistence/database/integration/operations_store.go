@@ -133,9 +133,9 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 			if err = s.delivery.loadScenario(ctx, scope, request.Payload, scenarioActor(ctx, request)); err != nil {
 				return integrationmodel.ProviderCallResult{}, err
 			}
-			err = s.delivery.prepareInvocationWithMetadata(ctx, invocationID, deliveryRequest, connection, scope.Metadata())
+			err = s.delivery.prepareInvocationWithMetadata(ctx, invocationID, deliveryRequest, connection, captureInvocationMetadata(scope, request))
 		} else {
-			meta, _ := json.Marshal(scope.Metadata())
+			meta, _ := json.Marshal(captureInvocationMetadata(scope, request))
 			err = s.delivery.insertInvocation(ctx, invocationID, deliveryRequest, connection, meta)
 		}
 	} else {
@@ -165,7 +165,7 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 	metadataValue := map[string]any{"resource_health": result.ResourceHealth}
 	responseRef := result.ResponseRef
 	if capturing {
-		metadataValue = scope.Metadata()
+		metadataValue = captureInvocationMetadata(scope, request)
 		responseRef = scope.Reference(callErr)
 		if callErr != nil {
 			errorText = "development capture failed"
@@ -389,4 +389,14 @@ func invocationResponse(metadata map[string]any) json.RawMessage {
 	}
 	payload, _ := json.Marshal(value)
 	return payload
+}
+
+// Retain only the opaque Runtime operation ID for authorized reverse lookup.
+// Raw record IDs, actor claims and input parameters do not belong in captures.
+func captureInvocationMetadata(scope *capture.Scope, request integrationmodel.ProviderCallRequest) map[string]any {
+	metadata := scope.Metadata()
+	if request.PersistenceMode != integrationmodel.ProviderCallPersistenceSensitive && scope.Operation != "test_connection" && scope.Operation != "send_security_email" && entityid.Validate("op", request.Source.ExecutionID) == nil {
+		metadata["source"] = map[string]string{"execution_id": request.Source.ExecutionID}
+	}
+	return metadata
 }

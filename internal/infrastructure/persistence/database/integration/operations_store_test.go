@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -97,11 +98,19 @@ func TestOperationsStoreOwnsCallWebhookMappingAndRuntimeReceipt(t *testing.T) {
 	}
 }
 func exerciseMapping(t *testing.T, kind string) {
+	exerciseMappingAt(t, kind, "file:integration-operations?mode=memory&cache=shared", false)
+}
+
+func TestResourceLinkLostAcknowledgement(t *testing.T) {
+	exerciseMappingAt(t, "contact", filepath.Join(t.TempDir(), "handoff.db"), true)
+}
+
+func exerciseMappingAt(t *testing.T, kind, dsn string, lostAck bool) {
 	path, wantRecord := "contact.id", "contact-1"
 	if kind == "create" {
 		kind, path, wantRecord = "", "", ""
 	}
-	database, err := sql.Open("sqlite", "file:integration-operations?mode=memory&cache=shared")
+	database, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +185,17 @@ func exerciseMapping(t *testing.T, kind string) {
 			return e
 		}
 		bindAfterArrival = func() {
+			if lostAck {
+				raw, err := json.Marshal(link)
+				if err != nil {
+					t.Fatal(err)
+				}
+				deliverWithoutAcknowledgement(t, dsn, raw)
+				value, err := delivery.lookupResource(t.Context(), database, "tenant-a", "primary", resourceHash("probe", kind, "contact-1"))
+				if err != nil || value.Revision != 1 || value.Record != wantRecord {
+					t.Fatal("child did not commit", value, err)
+				}
+			}
 			for _, id := range []string{"one", "one"} {
 				if e := commit(id); e != nil {
 					t.Fatal(e)
@@ -238,6 +258,11 @@ func exerciseMapping(t *testing.T, kind string) {
 	processed, err := store.ProcessDueEvents(t.Context(), "worker-1", 10)
 	if err != nil || processed != 1 {
 		t.Fatalf("processed=%d err=%v", processed, err)
+	}
+	if lostAck {
+		if count, err := store.ProcessDueEvents(t.Context(), "worker-recovery", 10); err != nil || count != 0 {
+			t.Fatal("reprocessed committed event", count, err)
+		}
 	}
 	if trigger.calls != 1 {
 		t.Fatalf("trigger calls=%d, want 1", trigger.calls)
