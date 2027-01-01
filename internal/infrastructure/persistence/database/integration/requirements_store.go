@@ -189,9 +189,13 @@ func (s *RequirementsStore) synchronizeConnection(ctx context.Context, requireme
 		}
 		return nil
 	}
+	revision, err := newCredentialRevision()
+	if err != nil {
+		return err
+	}
 	insert, insertArgs, err := query.NewInsertBuilder(s.dialect, "_integration_connections").
-		Columns("connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at").
-		Values(requirement.Key, requirement.TenantID, requirement.ConnectorKey, requirement.ProviderKey, requirement.Name, requirement.Status, string(payload), `{}`, "manifest", now, now).Build()
+		Columns("connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "credential_revision", "created_by", "created_at", "updated_at").
+		Values(requirement.Key, requirement.TenantID, requirement.ConnectorKey, requirement.ProviderKey, requirement.Name, requirement.Status, string(payload), `{}`, revision, "manifest", now, now).Build()
 	if err != nil {
 		return fmt.Errorf("build Integration connection requirement insert: %w", err)
 	}

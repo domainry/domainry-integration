@@ -55,7 +55,7 @@ func refreshSecretDependents(ctx context.Context, database sqlhost.DBTX, dialect
 	_ = rows.Close()
 	sort.Strings(keys)
 	for _, connectionKey := range keys {
-		revision, err := randomOwnerToken("credential_")
+		revision, err := newCredentialRevision()
 		if err != nil {
 			return nil, err
 		}

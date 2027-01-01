@@ -304,9 +304,13 @@ func (s *ManagementStore) UpsertConnection(ctx context.Context, tenantID, key, a
 	}
 	if lookupErr == sql.ErrNoRows {
 		actorID, _ = scopeOwner(ctx, actorID)
+		revision, err := newCredentialRevision()
+		if err != nil {
+			return integrationsdk.Connection{}, err
+		}
 		statement, args, buildErr := query.NewInsertBuilder(s.dialect, "_integration_connections").Columns(
-			"connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "created_by", "created_at", "updated_at",
-		).Values(key, tenantID, input.ConnectorKey, input.ProviderKey, input.Name, input.Status, configJSON, refsJSON, actorID, timestampMillis(now), timestampMillis(now)).Build()
+			"connection_key", "tenant_id", "connector_key", "provider_key", "name", "status", "config_json", "secret_refs_json", "credential_revision", "created_by", "created_at", "updated_at",
+		).Values(key, tenantID, input.ConnectorKey, input.ProviderKey, input.Name, input.Status, configJSON, refsJSON, revision, actorID, timestampMillis(now), timestampMillis(now)).Build()
 		if buildErr != nil {
 			return integrationsdk.Connection{}, buildErr
 		}

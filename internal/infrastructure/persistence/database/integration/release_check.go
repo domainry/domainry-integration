@@ -4,14 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
+	"strings"
+	"time"
+
 	connectorapi "github.com/domainry/domainry-connector-sdk"
 	isdk "github.com/domainry/domainry-integration-sdk"
 	service "github.com/domainry/domainry-integration/internal/domain/integration/service"
 	"github.com/domainry/domainry-integration/internal/infrastructure/persistence/database/schema"
 	"github.com/domainry/domainry-orm/query"
-	"slices"
-	"strings"
-	"time"
 )
 
 // ReleaseCheck is a tenant-scoped read of owner-managed facts. The composition
@@ -22,12 +23,18 @@ func (s *ManagementStore) ReleaseCheck(ctx context.Context, tenant, key, connect
 	if e != nil || tenant == "" || c.TenantID != tenant || c.ConnectorKey != connector || c.ProviderKey != provider || c.Status != "active" {
 		return "connection_missing_or_inactive"
 	}
-	if c.Config["development_profile"] != nil || s.delivery == nil || s.delivery.capture.Reserved(key) {
+	if c.Config["development_profile"] != nil || s.delivery != nil && s.delivery.capture.Reserved(key) {
 		return "development_only"
 	}
-	a, ok := s.delivery.providers.Provider(connector, provider)
-	if !ok {
+	if s.delivery == nil || s.delivery.providers == nil {
 		return "provider_unavailable"
+	}
+	a, ok := s.delivery.providers.Provider(connector, provider)
+	if !ok || a == nil {
+		return "provider_unavailable"
+	}
+	if _, ok := a.(connectorapi.ConnectionTester); !ok {
+		return "probe_unsupported"
 	}
 	d := a.Descriptor()
 	for _, field := range d.SecretFields {
@@ -39,6 +46,13 @@ func (s *ManagementStore) ReleaseCheck(ctx context.Context, tenant, key, connect
 		if field.Required && len(field.Default) == 0 && absent(c.Config[field.Key]) {
 			return "configuration_missing"
 		}
+	}
+	credentials, err := s.credentialReadiness(ctx, c, true)
+	if err != nil || credentials.state == "unconfigured" {
+		return "credential_unavailable"
+	}
+	if credentials.state != "configured" {
+		return credentials.state
 	}
 	evidence := []string{}
 	if connector == "payment" && provider == "stripe" {
@@ -64,6 +78,9 @@ func (s *ManagementStore) ReleaseCheck(ctx context.Context, tenant, key, connect
 		case "oauth":
 			if len(p) != 2 {
 				return "invalid_requirement"
+			}
+			if _, available := providerOperation(d, p[1]); !available {
+				return "operation_unavailable"
 			}
 			required, ok := connectorapi.ResolveOAuthOperationScopes(a, p[1])
 			if !ok || len(required) == 0 {

@@ -53,57 +53,13 @@ func (s *ManagementStore) enrichAccountReadiness(ctx context.Context, a *sdk.Con
 			return nil
 		}
 	}
-	materialKeys, oauthApplicationKey, err := connectionAccountSecretReferences(connection.SecretRefs)
-	if err != nil {
-		return nil
+	credentials, err := s.credentialReadiness(trusted, connection, false)
+	if !credentials.expiry.IsZero() {
+		out.CredentialExpiresAt = credentials.expiry.UTC().Format(time.RFC3339)
 	}
-	if oauthApplicationKey != "" {
-		application, ciphertext, applicationErr := s.oauthApplication(ctx, a.TenantID, oauthApplicationKey)
-		if applicationErr != nil || !application.Configured || strings.TrimSpace(application.ClientID) == "" || ciphertext == "" || application.ConnectorKey != connection.ConnectorKey || application.ProviderKey != connection.ProviderKey {
-			out.State = "credential_unavailable"
-			return nil
-		}
-	}
-	// Readiness checks metadata only. Actual provider execution resolves and
-	// decrypts both account material and shared OAuth application credentials.
-	var earliestExpiry time.Time
-	for _, key := range materialKeys {
-		secret, err := s.getSecret(trusted, a.TenantID, key)
-		if err != nil {
-			return err
-		}
-		if secret.Status != "active" {
-			out.State = "credential_unavailable"
-			return nil
-		}
-		if !secret.Configured || !strings.HasPrefix(secret.ValueRef, "material:") {
-			return nil
-		}
-		if secret.ExpiresAt != "" {
-			expiry, err := time.Parse(time.RFC3339, secret.ExpiresAt)
-			if err != nil {
-				out.State = "credential_expired"
-				return nil
-			}
-			if earliestExpiry.IsZero() || expiry.Before(earliestExpiry) {
-				earliestExpiry = expiry
-				out.CredentialExpiresAt = expiry.UTC().Format(time.RFC3339)
-			}
-			if !expiry.After(time.Now().UTC()) {
-				out.State = "credential_expired"
-				return nil
-			}
-		}
-		statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_secret_materials").Columns("secret_key").Where(query.And(query.Equal("tenant_id", a.TenantID), query.Equal("secret_key", key))).Limit(1).Build()
-		if err != nil {
-			return err
-		}
-		var material string
-		if err = s.database.QueryRowContext(ctx, statement, args...).Scan(&material); err == sql.ErrNoRows {
-			return nil
-		} else if err != nil {
-			return err
-		}
+	if err != nil || credentials.state != "configured" {
+		out.State = credentials.state
+		return err
 	}
 	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("granted_scopes_json").Where(query.And(query.Equal("tenant_id", a.TenantID), query.Equal("connection_key", a.Key))).Limit(1).Build()
 	if err != nil {

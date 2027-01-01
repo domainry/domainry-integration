@@ -4,10 +4,10 @@ github.com/cenkalti/backoff/v5 v5.0.3 h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1x
 github.com/cenkalti/backoff/v5 v5.0.3/go.mod h1:rkhZdG3JZukswDf7f0cwqPNk4K0sa+F97BxZthm/crw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
-github.com/domainry/domainry-connector-sdk v0.1.35 h1:WOHTI0Zqoez3WdZIMRu2GoylU5mPdG0GkCQUVQMbUEs=
-github.com/domainry/domainry-connector-sdk v0.1.35/go.mod h1:dKlrGoKi/DxRz/gMu/8vLoupPlCSh0g2LqljBX9V7OU=
-github.com/domainry/domainry-connectors v0.1.60 h1:SLL4DZBmUIPQaTwr9kvC1tVh1tekxHlPuVeE9Ics3BI=
-github.com/domainry/domainry-connectors v0.1.60/go.mod h1:PiNoObqDJkGuQOHoPBodD4Pp5oOQ4RGyflWzpqNUuGc=
+github.com/domainry/domainry-connector-sdk v0.1.36 h1:C42Ngb3FJvZV9W0Nd9gnoNqIhcnPbEhpjIoER/PN8hc=
+github.com/domainry/domainry-connector-sdk v0.1.36/go.mod h1:dKlrGoKi/DxRz/gMu/8vLoupPlCSh0g2LqljBX9V7OU=
+github.com/domainry/domainry-connectors v0.1.61 h1:Dcl/z6I0G9xxQlaW5H3MNkoMtJ84fHiA8YZpEv3nCEc=
+github.com/domainry/domainry-connectors v0.1.61/go.mod h1:pCgDMe8vCnXkf0LM6cCYTlVWbjEU6acFzCRl1B+qpvw=
 github.com/domainry/domainry-foundation v0.2.42 h1:hT41Im3UE1r8fAdDIcXjTeqNv+OE9hLDIcZlD/K2hkk=
 github.com/domainry/domainry-foundation v0.2.42/go.mod h1:bCbrdbJXdUajFikHBusyXbAFmyw6o1da23iZYyqUilo=
 github.com/domainry/domainry-identity-sdk v0.1.67 h1:EN3a4p3pnVYKrOlt8h7UiXb5Aw39hkRNXElpmU7qFpA=

@@ -11,8 +11,12 @@ import (
 	"github.com/domainry/domainry-orm/query"
 )
 
-// Never put credential fingerprints into invocation history. The revision is
-// random and independent of account ownership and connection edit versions.
+// Use the same opaque marker at creation and rotation. A fingerprint of
+// credential material must never enter invocation history.
+func newCredentialRevision() (string, error) {
+	return randomOwnerToken("credential_")
+}
+
 func (s *ManagementStore) probeRevision(ctx context.Context, c sdk.Connection) (string, error) {
 	stmt, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("credential_revision").Where(query.And(query.Equal("tenant_id", c.TenantID), query.Equal("connection_key", c.Key), query.Equal("updated_at", timestampMillis(c.UpdatedAt)))).Build()
 	if err != nil {
