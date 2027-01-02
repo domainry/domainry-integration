@@ -21,6 +21,8 @@ import (
 	"github.com/domainry/domainry-integration/internal/infrastructure/connectortransport/capture"
 	"github.com/domainry/domainry-orm/query"
 	"github.com/domainry/domainry-orm/sqlhost"
+	modernsqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // ManagementStore is the only owner-side DML implementation for Integration
@@ -83,6 +85,31 @@ func (s *ManagementStore) withTransaction(ctx context.Context, operation func(*M
 		return err
 	}
 	return tx.Commit()
+}
+
+// A WAL reader cannot upgrade a stale snapshot to a writer. Retry only the
+// database work of a connection change after rollback. A commit error, a
+// notification or an operation inside a host transaction must never be replayed.
+func (s *ManagementStore) withConnectionWrite(ctx context.Context, operation func(*ManagementStore) error) error {
+	if s.transactions == nil {
+		return operation(s)
+	}
+	const maxAttempts = 3
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var stale bool
+		err := s.withTransaction(ctx, func(tx *ManagementStore) error {
+			err := operation(tx)
+			var driverErr *modernsqlite.Error
+			stale = errors.As(err, &driverErr) && driverErr.Code() == sqlite3.SQLITE_BUSY_SNAPSHOT
+			return err
+		})
+		if !stale || attempt == maxAttempts {
+			return err
+		}
+	}
 }
 
 func (s *ManagementStore) requireScopedCandidate(ctx context.Context, table, keyColumn, tenantID, key string) error {
@@ -223,7 +250,7 @@ func (s *ManagementStore) UpsertConnection(ctx context.Context, tenantID, key, a
 	}
 	if s.transactions != nil {
 		var value integrationsdk.Connection
-		err := s.withTransaction(ctx, func(store *ManagementStore) error {
+		err := s.withConnectionWrite(ctx, func(store *ManagementStore) error {
 			var operationErr error
 			value, operationErr = store.UpsertConnection(ctx, tenantID, key, actorID, input)
 			return operationErr
@@ -353,7 +380,7 @@ func (s *ManagementStore) DeleteConnection(ctx context.Context, tenantID, key st
 		return err
 	}
 	if s.transactions != nil {
-		err := s.withTransaction(ctx, func(store *ManagementStore) error { return store.DeleteConnection(ctx, tenantID, key) })
+		err := s.withConnectionWrite(ctx, func(store *ManagementStore) error { return store.DeleteConnection(ctx, tenantID, key) })
 		if err == nil {
 			s.notifyProviderStreamChanges(tenantID, key)
 		}
@@ -413,7 +440,7 @@ func (s *ManagementStore) SetConnectionStatus(ctx context.Context, tenantID, key
 	}
 	if s.transactions != nil {
 		var value integrationsdk.Connection
-		err := s.withTransaction(ctx, func(store *ManagementStore) error {
+		err := s.withConnectionWrite(ctx, func(store *ManagementStore) error {
 			var operationErr error
 			value, operationErr = store.SetConnectionStatus(ctx, tenantID, key, status, "")
 			return operationErr
@@ -510,27 +537,28 @@ func (s *ManagementStore) TestConnection(ctx context.Context, tenantID, key stri
 	if err != nil {
 		return integrationsdk.ConnectionTestResult{}, err
 	}
-	result, probeErr := s.runConnectionTest(ctx, connection, receiptID, revision)
 	scope, _ := integrationmodel.AccessScopeFromContext(ctx)
+	attempt := connectionTestAttempt{
+		connection: connection, id: receiptID, started: started, revision: revision, expectation: expectation,
+		personal: scope.PermissionKey == integrationsdk.ActionIntegrationConnectionAccountsTest,
+	}
 	// Personal account probes are not part of tenant management history.
-	if scope.PermissionKey == integrationsdk.ActionIntegrationConnectionAccountsTest {
+	if !attempt.personal {
+		if err := s.beginConnectionTest(ctx, attempt); err != nil {
+			return integrationsdk.ConnectionTestResult{}, err
+		}
+	}
+	result, probeErr := s.runConnectionTest(ctx, attempt)
+	if attempt.personal {
 		if result.Receipt.ErrorCode == "probe_unsupported" || result.Receipt.ErrorCode == "provider_unavailable" {
 			return integrationsdk.ConnectionTestResult{}, fmt.Errorf("account connection test unavailable")
 		}
 		return result, probeErr
 	}
-	if probeErr == nil && result.Receipt.Status == integrationsdk.DeliveryStatusSucceeded && result.Receipt.ResultRef == "" {
-		ref, code := expectation.Compare(result.Response)
-		result.Receipt.ResultRef = ref
-		if code != "" {
-			result.Receipt.Status = integrationsdk.DeliveryStatusFailed
-			result.Receipt.ErrorCode = code
-		}
-	}
 	if result.Receipt.Status == "" {
 		result.Receipt = integrationsdk.DeliveryReceipt{MessageID: receiptID, Status: integrationsdk.DeliveryStatusFailed}
 	}
-	if err := s.recordConnectionTest(ctx, connection, result, started, probeErr, revision); err != nil {
+	if err := s.finishConnectionTest(ctx, attempt, result, probeErr); err != nil {
 		return result, errors.Join(probeErr, err)
 	}
 	// Only a persisted, classified provider outcome may cross the HTTP
@@ -541,7 +569,8 @@ func (s *ManagementStore) TestConnection(ctx context.Context, tenantID, key stri
 	return result, probeErr
 }
 
-func (s *ManagementStore) runConnectionTest(ctx context.Context, connection integrationsdk.Connection, receiptID, revision string) (integrationsdk.ConnectionTestResult, error) {
+func (s *ManagementStore) runConnectionTest(ctx context.Context, attempt connectionTestAttempt) (integrationsdk.ConnectionTestResult, error) {
+	connection, receiptID := attempt.connection, attempt.id
 	tenantID := connection.TenantID
 	if s.delivery == nil {
 		return integrationsdk.ConnectionTestResult{}, fmt.Errorf("Integration delivery is unavailable")
@@ -586,27 +615,32 @@ func (s *ManagementStore) runConnectionTest(ctx context.Context, connection inte
 		Secrets: resolvedSecrets.Values, Principal: connector.Principal{TenantID: tenantID, IsAuthenticated: true},
 	})
 	facts := integrationmodel.ReadProbeFacts(result.Details)
-	if facts.CheckFailure != "" || (facts.Connected != nil && !*facts.Connected) {
+	if facts.Failed() {
 		result.Connected = false
 	}
 	err = observation.Verify(err)
 	err = s.delivery.persistProviderSecretUpdates(ctx, tenantID, connection.SecretRefs, resolvedSecrets.Versions, result.SecretUpdates, err)
+	receipt := integrationsdk.DeliveryReceipt{MessageID: receiptID, Status: integrationsdk.DeliveryStatusSucceeded}
 	if err == nil && result.Connected {
 		current, readErr := s.probeRevision(ctx, connection)
 		switch {
 		case readErr != nil:
 			err = readErr
-		case current != revision:
+		case current != attempt.revision:
 			err = fmt.Errorf("connection changed during probe")
-		default:
+		case !enabled && !attempt.personal:
+			receipt.ResultRef, receipt.ErrorCode = attempt.expectation.Compare(result.Details, facts)
+			if receipt.ErrorCode == "" && facts.VerifiedByTester() {
+				err = s.replaceTestAccountRoutes(ctx, connection, result.Details, receiptID)
+			}
+		case !enabled && facts.VerifiedByTester():
 			err = s.replaceProviderAccountRoutes(ctx, connection, result.Details)
 		}
 	}
-	status := integrationsdk.DeliveryStatusSucceeded
-	if err != nil || !result.Connected {
-		status = integrationsdk.DeliveryStatusFailed
+	if err != nil || !result.Connected || receipt.ErrorCode != "" {
+		receipt.Status = integrationsdk.DeliveryStatusFailed
+		receipt.ResultRef = ""
 	}
-	receipt := integrationsdk.DeliveryReceipt{MessageID: receiptID, Status: status}
 	if enabled {
 		receipt.ResultRef = observation.Reference(err)
 		result.Details = json.RawMessage(`{"capture":true,"external_verified":false}`)

@@ -91,7 +91,8 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 	if !ok {
 		return integrationmodel.ProviderCallResult{}, fmt.Errorf("Integration provider %s/%s is unavailable", connection.ConnectorKey, connection.ProviderKey)
 	}
-	operation, ok := providerOperation(provider.Descriptor(), request.Operation)
+	descriptor := provider.Descriptor()
+	operation, ok := providerOperation(descriptor, request.Operation)
 	if !ok {
 		return integrationmodel.ProviderCallResult{}, fmt.Errorf("Integration provider %s/%s does not implement operation %s", connection.ConnectorKey, connection.ProviderKey, request.Operation)
 	}
@@ -182,6 +183,16 @@ func (s *OperationsStore) Call(ctx context.Context, request integrationmodel.Pro
 		metadataValue["kind"] = "operation-v1"
 		metadataValue["actor_id"] = request.ActorID
 		metadataValue["source"] = request.Source
+	}
+	if !capturing && storageOperation(connection.ConnectorKey, connection.ProviderKey, operation.Key) {
+		code, _ := connector.ProviderErrorCodeOf(callErr)
+		metadataValue[storageEvidenceKey] = storageEvidence{
+			Target: storageTarget{
+				Updated: connection.UpdatedAt, Credential: connection.credentialRevision,
+				Provider: descriptor.ProviderRevision, Contract: operation.ContractSHA256,
+			},
+			Denied: code == "s3.http_403",
+		}
 	}
 	metadata, _ := json.Marshal(metadataValue)
 	completedAt := time.Now().UTC()
@@ -306,7 +317,7 @@ func (s *OperationsStore) ListInvocations(ctx context.Context, filter integratio
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_invocations").Columns(invocationColumns()...).Where(query.And(predicates...)).OrderBy(query.Descending("created_at"), query.Descending("id")).Limit(limit).Build()
+	statement, args, err := query.NewSelectBuilder(s.dialect, "_integration_invocations").Columns(invocationColumns()...).Where(query.And(predicates...)).OrderBy(invocationOrder(strings.TrimSpace(filter.Operation))...).Limit(limit).Build()
 	if err != nil {
 		return nil, err
 	}
@@ -374,6 +385,7 @@ func scanInvocation(row rowScanner) (integrationmodel.Invocation, error) {
 			return value, fmt.Errorf("decode Integration invocation metadata: %w", err)
 		}
 	}
+	delete(value.Metadata, storageEvidenceKey)
 	value.Metadata = capture.ProjectEvidence(value.Metadata, time.Now())
 	return value, nil
 }

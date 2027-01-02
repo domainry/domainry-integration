@@ -10,13 +10,88 @@ import (
 	"github.com/domainry/domainry-foundation/requestcontext"
 	integrationsdk "github.com/domainry/domainry-integration-sdk"
 	integrationmodel "github.com/domainry/domainry-integration/internal/domain/integration/model"
+	"github.com/domainry/domainry-integration/internal/infrastructure/connectorprobe"
 	"github.com/domainry/domainry-orm/query"
 )
 
 const connectionTestOperation = "test_connection"
 
-func (s *ManagementStore) recordConnectionTest(ctx context.Context, connection integrationsdk.Connection, result integrationsdk.ConnectionTestResult, started time.Time, probeErr error, revision string) error {
+// A test retains the configuration it actually used until the receipt is final.
+type connectionTestAttempt struct {
+	connection  integrationsdk.Connection
+	id          string
+	started     time.Time
+	revision    string
+	personal    bool
+	expectation connectorprobe.Expectation
+}
+
+func (a connectionTestAttempt) metadata() map[string]any {
+	return map[string]any{"connection_updated_at": a.connection.UpdatedAt, "credential_revision": a.revision}
+}
+
+// Admit a probe before contacting the provider. The database assigns the
+// order even for requests in the same millisecond or on different hosts.
+// No transaction stays open during the provider call.
+func (s *ManagementStore) beginConnectionTest(ctx context.Context, attempt connectionTestAttempt) error {
+	connection, id, started := attempt.connection, attempt.id, attempt.started
+	if err := guardSubjectWrite(ctx, s.database, s.dialect, s.subjectLifecycle, connection.TenantID,
+		subjectFenceReference{"connection", "", connection.Key}, subjectFenceReference{"row", "_integration_invocations", id}); err != nil {
+		return err
+	}
+	metadata, err := json.Marshal(attempt.metadata())
+	if err != nil {
+		return err
+	}
+	stmt, args, err := query.NewInsertBuilder(s.dialect, "_integration_invocations").Columns(
+		"invocation_id", "tenant_id", "connector_key", "provider_key", "connection_key", "operation", "status", "duration_ms", "request_ref", "metadata_json", "created_at", "updated_at",
+	).Values(
+		id, connection.TenantID, connection.ConnectorKey, connection.ProviderKey, connection.Key, connectionTestOperation,
+		string(integrationsdk.DeliveryStatusRunning), 0, requestcontext.RequestID(ctx), string(metadata), started.UnixMilli(), started.UnixMilli(),
+	).Build()
+	if err != nil {
+		return err
+	}
+	if _, err := s.database.ExecContext(ctx, stmt, args...); err != nil {
+		return fmt.Errorf("begin Integration connection test: %w", err)
+	}
+	return nil
+}
+
+func invocationOrder(operation string) []query.Order {
+	if operation == connectionTestOperation {
+		return []query.Order{query.Descending("id")}
+	}
+	return []query.Order{query.Descending("created_at"), query.Descending("id")}
+}
+
+type storedInvocation struct {
+	id, status, metadata string
+	updatedAt            int64
+}
+
+// Use registration order, not completion time. A delayed response cannot
+// substitute an older invocation for a more recent failure.
+func (s *ManagementStore) latestInvocation(ctx context.Context, c integrationsdk.Connection, operation string) (storedInvocation, error) {
+	stmt, args, err := query.NewSelectBuilder(s.dialect, "_integration_invocations").
+		Columns("invocation_id", "status", "metadata_json", "updated_at").
+		Where(query.And(query.Equal("tenant_id", c.TenantID), query.Equal("connector_key", c.ConnectorKey),
+			query.Equal("provider_key", c.ProviderKey), query.Equal("connection_key", c.Key), query.Equal("operation", operation))).
+		OrderBy(query.Descending("id")).Limit(1).Build()
+	if err != nil {
+		return storedInvocation{}, err
+	}
+	var row storedInvocation
+	err = s.database.QueryRowContext(ctx, stmt, args...).Scan(&row.id, &row.status, &row.metadata, &row.updatedAt)
+	return row, err
+}
+
+func (s *ManagementStore) finishConnectionTest(ctx context.Context, attempt connectionTestAttempt, result integrationsdk.ConnectionTestResult, probeErr error) error {
+	connection := attempt.connection
 	receipt := result.Receipt
+	if receipt.MessageID != attempt.id {
+		return fmt.Errorf("Integration connection test receipt does not match its request")
+	}
 	completed := time.Now().UTC()
 	// Keep the normal request deadline for the provider call. Its outcome can
 	// still be recorded if the client disconnects before reading the response.
@@ -26,10 +101,10 @@ func (s *ManagementStore) recordConnectionTest(ctx context.Context, connection i
 		subjectFenceReference{"connection", "", connection.Key}, subjectFenceReference{"row", "_integration_invocations", receipt.MessageID}); err != nil {
 		return err
 	}
-	summary := map[string]any{"connection_updated_at": connection.UpdatedAt, "credential_revision": revision}
+	summary := attempt.metadata()
 	facts := integrationmodel.ReadProbeFacts(result.Response)
 	// This is a successful tester invocation, not an attestation of every resource.
-	if probeErr == nil && receipt.Status == integrationsdk.DeliveryStatusSucceeded && !facts.ConfigurationOnly() && !facts.Capture && facts.CheckFailure == "" && (facts.Connected == nil || *facts.Connected) {
+	if probeErr == nil && receipt.Status == integrationsdk.DeliveryStatusSucceeded && facts.VerifiedByTester() {
 		summary["tester_succeeded"] = true
 	}
 	if facts.PriceChecked {
@@ -78,17 +153,28 @@ func (s *ManagementStore) recordConnectionTest(ctx context.Context, connection i
 			}
 		}
 	}
-	stmt, args, err := query.NewInsertBuilder(s.dialect, "_integration_invocations").Columns(
-		"invocation_id", "tenant_id", "connector_key", "provider_key", "connection_key", "operation", "status", "duration_ms", "request_ref", "error", "metadata_json", "created_at", "updated_at",
-	).Values(
-		receipt.MessageID, connection.TenantID, connection.ConnectorKey, connection.ProviderKey, connection.Key, connectionTestOperation, string(receipt.Status),
-		completed.Sub(started).Milliseconds(), requestcontext.RequestID(ctx), code, string(metadata), started.UnixMilli(), completed.UnixMilli(),
-	).Build()
+	stmt, args, err := query.NewUpdateBuilder(s.dialect, "_integration_invocations").
+		Set("status", string(receipt.Status)).Set("duration_ms", completed.Sub(attempt.started).Milliseconds()).
+		Set("error", code).Set("metadata_json", string(metadata)).Set("updated_at", completed.UnixMilli()).
+		Where(query.And(
+			subjectRowsWriteAllowed(s.subjectLifecycle, s.dialect, connection.TenantID, "_integration_invocations", receipt.MessageID),
+			query.Equal("tenant_id", connection.TenantID), query.Equal("connection_key", connection.Key),
+			query.Equal("invocation_id", receipt.MessageID), query.Equal("operation", connectionTestOperation),
+			query.Equal("status", string(integrationsdk.DeliveryStatusRunning)),
+		)).Build()
 	if err != nil {
 		return err
 	}
-	if _, err := s.database.ExecContext(ctx, stmt, args...); err != nil {
+	update, err := s.database.ExecContext(ctx, stmt, args...)
+	if err != nil {
 		return fmt.Errorf("record Integration connection test receipt: %w", err)
+	}
+	n, err := update.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("verify Integration connection test receipt: %w", err)
+	}
+	if n != 1 {
+		return fmt.Errorf("Integration connection test is no longer pending")
 	}
 	return nil
 }

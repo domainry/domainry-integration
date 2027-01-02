@@ -20,6 +20,27 @@ func TestPublicProbeFiltersDiagnostics(t *testing.T) {
 	}
 }
 
+func TestPublicProbePreservesOnlySafeNegativeFacts(t *testing.T) {
+	for _, tc := range []struct{ details, want string }{
+		{`{"configuration_only":true,"token":"private"}`, `{"provider_status":"configured"}`},
+		{`{"partial":true,"account":"private"}`, `{"check_failure":"partial"}`},
+		{`{"external_verified":"private"}`, `{"check_failure":"invalid_response"}`},
+		{`{"connected":false,"connected":true}`, `{"check_failure":"invalid_response"}`},
+		{`{"check_failure":null}`, `{"check_failure":"invalid_response"}`},
+		{`{"provider_status":22}`, `{"check_failure":"invalid_response"}`},
+		{`{"capture":"false"}`, `{"check_failure":"invalid_response"}`},
+		{`{"livemode":false}{"livemode":true}`, `{"check_failure":"invalid_response"}`},
+		{`{"connected":`, `{"check_failure":"invalid_response"}`},
+		{`{"metadata":{"connected":false,"account":"private"}}`, `{}`},
+		{``, `{}`},
+	} {
+		got := Probe(sdk.ConnectionTestResult{Response: json.RawMessage(tc.details)})
+		if string(got.Response) != tc.want {
+			t.Errorf("projected details %s, want %s", got.Response, tc.want)
+		}
+	}
+}
+
 func TestProbeResponsePreservesOnlyRecordedNegativeChecks(t *testing.T) {
 	failure := errors.New("sensitive")
 	value := sdk.ConnectionTestResult{Operation: "test_connection", Receipt: sdk.DeliveryReceipt{MessageID: "test-1", Status: sdk.DeliveryStatusFailed}, Response: json.RawMessage(`{"error":"sensitive"}`)}

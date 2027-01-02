@@ -7,6 +7,8 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+
+	model "github.com/domainry/domainry-integration/internal/domain/integration/model"
 )
 
 type Expectation struct {
@@ -44,12 +46,12 @@ func Plan(kind, provider string, config map[string]any, input, payload json.RawM
 
 // Compare must run only after a successful external connection test. The
 // actual and expected identifiers are never returned or added to history.
-func (e Expectation) Compare(details json.RawMessage) (resultRef, errorCode string) {
+func (e Expectation) Compare(details json.RawMessage, facts model.ProbeFacts) (resultRef, errorCode string) {
 	if e.field == "" {
 		return "", ""
 	}
 	var fields map[string]any
-	if json.Unmarshal(details, &fields) != nil || e.expected == "" || fields["external_verified"] == false || fields["capture"] == true || fields["provider_status"] == "configured" {
+	if !facts.VerifiedByTester() || e.expected == "" || json.Unmarshal(details, &fields) != nil {
 		return "", "resource_unverified"
 	}
 	actual, _ := fields[e.field].(string)

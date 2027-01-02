@@ -331,6 +331,10 @@ func TestConnectionAccountTestRejectsBusinessInputsAndHidesProviderDetails(t *te
 	if err != nil || !value.Connected {
 		t.Fatalf("connection test: %v %v", value, err)
 	}
+	var recorded int
+	if err := store.database.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM _integration_invocations WHERE tenant_id=? AND connection_key=? AND operation=?", subject.TenantID, account.Key, connectionTestOperation).Scan(&recorded); err != nil || recorded != 0 {
+		t.Fatalf("personal account test entered release history: count=%d err=%v", recorded, err)
+	}
 	raw, _ := json.Marshal(value)
 	for _, field := range []string{"response", "secret_refs", "config_json", "original-token", "rotated-token"} {
 		if strings.Contains(string(raw), field) {

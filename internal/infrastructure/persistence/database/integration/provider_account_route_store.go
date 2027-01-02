@@ -154,15 +154,30 @@ func (s *ManagementStore) providerAccountConnectionKey(ctx context.Context, tena
 }
 
 func (s *ManagementStore) replaceProviderAccountRoutes(ctx context.Context, tested integrationsdk.Connection, raw json.RawMessage) error {
+	return s.replaceTestAccountRoutes(ctx, tested, raw, "")
+}
+
+func (s *ManagementStore) replaceTestAccountRoutes(ctx context.Context, tested integrationsdk.Connection, raw json.RawMessage, testID string) error {
 	probe, err := decodeProviderAccountProbe(raw)
 	if err != nil || probe == nil {
 		return err
 	}
-	if s.transactions != nil {
-		return s.withTransaction(ctx, func(store *ManagementStore) error {
-			return store.replaceProviderAccountRoutes(ctx, tested, raw)
-		})
-	}
+	return s.withConnectionWrite(ctx, func(tx *ManagementStore) error {
+		// OAuth and personal account tests do not share management history.
+		if testID != "" {
+			latest, err := tx.latestInvocation(ctx, tested, connectionTestOperation)
+			if err != nil {
+				return err
+			}
+			if latest.id != testID || latest.status != string(integrationsdk.DeliveryStatusRunning) {
+				return nil
+			}
+		}
+		return tx.storeProviderAccountRoutes(ctx, tested, probe)
+	})
+}
+
+func (s *ManagementStore) storeProviderAccountRoutes(ctx context.Context, tested integrationsdk.Connection, probe *providerAccountProbe) error {
 	current, err := s.GetConnection(ctx, tested.TenantID, tested.Key)
 	if err != nil {
 		return err

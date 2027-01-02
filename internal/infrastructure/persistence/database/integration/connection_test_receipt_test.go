@@ -90,7 +90,7 @@ func TestProbeHistoryUsesSameProviderFactsAsImmediateResult(t *testing.T) {
 	management := NewManagementStore(db, d, nil, delivery)
 	ops := NewOperationsStore(db, d, delivery, nil, newTestDefinitionStore())
 	ctx := t.Context()
-	if _, err := management.UpsertConnection(ctx, "tenant-a", "mail", "admin", integrationsdk.ConnectionInput{ConnectorKey: "mail", ProviderKey: "route_probe"}); err != nil {
+	if _, err := management.UpsertConnection(ctx, "tenant-a", "mail", "admin", integrationsdk.ConnectionInput{ConnectorKey: "mail", ProviderKey: "route_probe", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -99,6 +99,13 @@ func TestProbeHistoryUsesSameProviderFactsAsImmediateResult(t *testing.T) {
 	}{
 		{`{"external_verified":false}`, "succeeded", true},
 		{`{"provider_status":"configured"}`, "succeeded", true},
+		{`{"configuration_only":true}`, "succeeded", true},
+		{`{"partial":true,"external_verified":true}`, "failed", false},
+		{`{"external_verified":"false"}`, "failed", false},
+		{`{"connected":null}`, "failed", false},
+		{`{"livemode":"test"}`, "failed", false},
+		{`{"external_verified":false,"external_verified":true}`, "failed", false},
+		{`{"configuration_only":false,"partial":false,"external_verified":true}`, "succeeded", false},
 		{`{"check_failure":"webhook_events","price_checked":true,"private":"secret"}`, "failed", false},
 		{`{"connected":false}`, "failed", false},
 	} {
@@ -113,6 +120,15 @@ func TestProbeHistoryUsesSameProviderFactsAsImmediateResult(t *testing.T) {
 		}
 		if err != nil || item.Status != tc.status || (item.Metadata["configuration_only"] == true) != tc.configured {
 			t.Fatalf("history disagrees for %s: %v %v", tc.details, item, err)
+		}
+		want := "ready"
+		if tc.configured {
+			want = "external_unverified"
+		} else if tc.status == "failed" {
+			want = "probe_failed"
+		}
+		if got := management.ReleaseCheck(ctx, "tenant-a", "mail", "mail", "route_probe", nil); got != want {
+			t.Fatalf("release status for %s = %q, want %q", tc.details, got, want)
 		}
 	}
 }

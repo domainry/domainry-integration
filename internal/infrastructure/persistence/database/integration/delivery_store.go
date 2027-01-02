@@ -63,6 +63,7 @@ func NewDeliveryStore(database modulehost.Database, dialect modulehost.Dialect, 
 type deliveryConnection struct {
 	Key, TenantID, ConnectorKey, ProviderKey, Status string
 	UpdatedAt                                        string
+	credentialRevision                               string
 	Config                                           map[string]any
 	SecretRefs                                       map[string]string
 }
@@ -222,7 +223,7 @@ func (s *DeliveryStore) connection(ctx context.Context, request integrationmodel
 	if request.ConnectionKey != "" {
 		predicates = append(predicates, query.Equal("connection_key", request.ConnectionKey))
 	}
-	queryValue, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("connection_key", "tenant_id", "connector_key", "provider_key", "status", "config_json", "secret_refs_json", "updated_at").Where(query.And(predicates...)).OrderBy(query.Ascending("connection_key")).Limit(2).Build()
+	queryValue, args, err := query.NewSelectBuilder(s.dialect, "_integration_connections").Columns("connection_key", "tenant_id", "connector_key", "provider_key", "status", "config_json", "secret_refs_json", "updated_at", "credential_revision").Where(query.And(predicates...)).OrderBy(query.Ascending("connection_key")).Limit(2).Build()
 	if err != nil {
 		return deliveryConnection{}, err
 	}
@@ -236,9 +237,11 @@ func (s *DeliveryStore) connection(ctx context.Context, request integrationmodel
 		var value deliveryConnection
 		var configJSON, refsJSON string
 		var updatedAt int64
-		if err := rows.Scan(&value.Key, &value.TenantID, &value.ConnectorKey, &value.ProviderKey, &value.Status, &configJSON, &refsJSON, &updatedAt); err != nil {
+		var revision sql.NullString
+		if err := rows.Scan(&value.Key, &value.TenantID, &value.ConnectorKey, &value.ProviderKey, &value.Status, &configJSON, &refsJSON, &updatedAt, &revision); err != nil {
 			return deliveryConnection{}, err
 		}
+		value.credentialRevision = revision.String
 		value.UpdatedAt = timestampString(updatedAt)
 		if err := json.Unmarshal([]byte(configJSON), &value.Config); err != nil {
 			return deliveryConnection{}, err

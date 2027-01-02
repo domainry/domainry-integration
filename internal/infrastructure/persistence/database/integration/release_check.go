@@ -55,6 +55,7 @@ func (s *ManagementStore) ReleaseCheck(ctx context.Context, tenant, key, connect
 		return credentials.state
 	}
 	evidence := []string{}
+	var storage []connectorapi.OperationDescriptor
 	if connector == "payment" && provider == "stripe" {
 		evidence = append(evidence, "live")
 		if !absent(c.Config["probe_price_id"]) {
@@ -70,6 +71,15 @@ func (s *ManagementStore) ReleaseCheck(ctx context.Context, tenant, key, connect
 			return "invalid_requirement"
 		}
 		switch p[0] {
+		case "storage":
+			if len(p) != 2 || !storageOperation(connector, provider, p[1]) {
+				return "invalid_requirement"
+			}
+			op, ok := providerOperation(d, p[1])
+			if !ok || op.Mode != connectorapi.ModeCall {
+				return "operation_unavailable"
+			}
+			storage = append(storage, op)
 		case "probe":
 			if len(p) != 2 || !(provider == "slack" && p[1] == "workspace" || provider == "s3" && p[1] == "bucket") {
 				return "invalid_requirement"
@@ -132,20 +142,34 @@ func (s *ManagementStore) ReleaseCheck(ctx context.Context, tenant, key, connect
 			return "invalid_requirement"
 		}
 	}
-	stmt, args, e := query.NewSelectBuilder(s.dialect, "_integration_invocations").Columns("status", "metadata_json", "updated_at").Where(query.And(query.Equal("tenant_id", tenant), query.Equal("connector_key", connector), query.Equal("provider_key", provider), query.Equal("connection_key", key), query.Equal("operation", connectionTestOperation))).OrderBy(query.Descending("updated_at"), query.Descending("id")).Limit(1).Build()
+	if len(storage) > 0 && !slices.Contains(evidence, "bucket") {
+		return "invalid_requirement"
+	}
+	latest, e := s.latestInvocation(ctx, c, connectionTestOperation)
+	if e == sql.ErrNoRows {
+		return "probe_required"
+	}
 	if e != nil {
 		return "probe_unavailable"
-	}
-	var status, raw string
-	var at int64
-	if s.database.QueryRowContext(ctx, stmt, args...).Scan(&status, &raw, &at) != nil {
-		return "probe_required"
 	}
 	revision, e := s.probeRevision(ctx, c)
 	if e != nil {
 		return "configuration_changed"
 	}
-	return releaseReceipt(status, raw, c.UpdatedAt, revision, time.Since(time.UnixMilli(at)), evidence...)
+	if state := releaseReceipt(latest.status, latest.metadata, c.UpdatedAt, revision, time.Since(time.UnixMilli(latest.updatedAt)), evidence...); state != "ready" {
+		return state
+	}
+	for _, op := range storage {
+		want := storageTarget{Updated: c.UpdatedAt, Credential: revision, Provider: d.ProviderRevision, Contract: op.ContractSHA256}
+		call, err := s.latestInvocation(ctx, c, op.Key)
+		if err != nil && err != sql.ErrNoRows {
+			return "probe_unavailable"
+		}
+		if state := want.readiness(op.Key, call, time.Now()); state != "ready" {
+			return state
+		}
+	}
+	return "ready"
 }
 
 func absent(v any) bool {
@@ -162,6 +186,9 @@ func absent(v any) bool {
 	return false
 }
 func releaseReceipt(status, raw, updated, revision string, age time.Duration, evidence ...string) string {
+	if status == string(isdk.DeliveryStatusRunning) {
+		return "probe_incomplete"
+	}
 	var m map[string]any
 	if status != "succeeded" || json.Unmarshal([]byte(raw), &m) != nil {
 		return "probe_failed"
